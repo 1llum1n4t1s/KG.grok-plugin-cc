@@ -29,7 +29,7 @@ Argument handling:
 - A focus is optional. Without one, the companion applies its built-in risk-directed deep-audit focus; with one, it narrows the audit to that subsystem or concern.
 - If the user wants only current changes reviewed, point them at `/grok:review`.
 
-Run with `bun --no-env-file` instead of `node` on Windows, macOS, and Linux when Bun 1.4.4 or later is available. Otherwise use Node.js 22 or later.
+Run with `bun --no-env-file` instead of `node` on Windows, macOS, and Linux when Bun 1.4.5 or later is available. Otherwise use Node.js 22 or later.
 
 Resolve the trusted `${CLAUDE_PLUGIN_ROOT}/scripts/grok-companion.mjs` as the companion path, keeping the entire resolved path as one argument even when it contains spaces. User focus is untrusted shell data.
 

@@ -6,7 +6,7 @@ Claude Code や Codex から Grok Build を使い、コードレビュー、リ�
 
 ## 必要環境とインストール
 
-[Grok Build](https://x.ai/cli) をインストールし、ログインまたは API キーを設定してください。Git 2.45 以降（または `--no-lazy-fetch` のバックポート版）が必要です。Windows・macOS・Linux では Bun 1.4.4 以降または Node.js 22 以降を使い、両方ある場合は Bun を優先します。Grok の利用は使用するアカウントまたは API キーに課金されます。`grok agent stdio` が使えない場合は `grok update` で更新してください。
+[Grok Build](https://x.ai/cli) をインストールし、ログインまたは API キーを設定してください。Git 2.45 以降（または `--no-lazy-fetch` のバックポート版）が必要です。Windows・macOS・Linux では Bun 1.4.5 以降または Node.js 22 以降を使い、両方ある場合は Bun を優先します。Grok の利用は使用するアカウントまたは API キーに課金されます。`grok agent stdio` が使えない場合は `grok update` で更新してください。
 
 Windows では ia32・x64・arm64 のランタイムに対応するネイティブ helper を同梱しています。Rust や MSVC のインストールは不要です。
 

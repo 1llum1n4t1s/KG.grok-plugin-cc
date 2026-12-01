@@ -6,7 +6,7 @@ Führen Sie Grok Build aus Claude Code oder Codex heraus aus, um Code-Reviews, R
 
 ## Voraussetzungen und Installation
 
-Installieren Sie [Grok Build](https://x.ai/cli), melden Sie sich an oder konfigurieren Sie den zugehörigen API-Schlüssel, und installieren Sie Git 2.45 oder neuer (oder einen Git-Build mit rückportiertem `--no-lazy-fetch`). Installieren Sie unter Windows, macOS und Linux Bun 1.4.4 oder neuer oder Node.js 22 oder neuer; Bun wird bevorzugt, wenn beide verfügbar sind. Die Nutzung von Grok wird dem verwendeten Konto bzw. API-Schlüssel berechnet. Grok muss `grok agent stdio` unterstützen; aktualisieren Sie es bei Bedarf mit `grok update`.
+Installieren Sie [Grok Build](https://x.ai/cli), melden Sie sich an oder konfigurieren Sie den zugehörigen API-Schlüssel, und installieren Sie Git 2.45 oder neuer (oder einen Git-Build mit rückportiertem `--no-lazy-fetch`). Installieren Sie unter Windows, macOS und Linux Bun 1.4.5 oder neuer oder Node.js 22 oder neuer; Bun wird bevorzugt, wenn beide verfügbar sind. Die Nutzung von Grok wird dem verwendeten Konto bzw. API-Schlüssel berechnet. Grok muss `grok agent stdio` unterstützen; aktualisieren Sie es bei Bedarf mit `grok update`.
 
 Unter Windows enthält das Plugin native Helfer für die Laufzeiten ia32, x64 und arm64. Eine Installation von Rust oder MSVC ist nicht erforderlich.
 

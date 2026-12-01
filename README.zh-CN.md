@@ -6,7 +6,7 @@
 
 ## 要求与安装
 
-安装 [Grok Build](https://x.ai/cli)，登录或配置其 API 密钥，并安装 Git 2.45 或更高版本（或已向后移植 `--no-lazy-fetch` 的 Git 构建）。在 Windows、macOS 和 Linux 上，请安装 Bun 1.4.4 或更高版本，或 Node.js 22 或更高版本；两者都可用时优先使用 Bun。Grok 的使用费用将计入所使用的账户或 API 密钥。Grok 必须支持 `grok agent stdio`；如有需要，请使用 `grok update` 更新。
+安装 [Grok Build](https://x.ai/cli)，登录或配置其 API 密钥，并安装 Git 2.45 或更高版本（或已向后移植 `--no-lazy-fetch` 的 Git 构建）。在 Windows、macOS 和 Linux 上，请安装 Bun 1.4.5 或更高版本，或 Node.js 22 或更高版本；两者都可用时优先使用 Bun。Grok 的使用费用将计入所使用的账户或 API 密钥。Grok 必须支持 `grok agent stdio`；如有需要，请使用 `grok update` 更新。
 
 在 Windows 上，插件内置了适用于 ia32、x64 和 arm64 运行时的原生辅助程序，无需安装 Rust 或 MSVC。
 
