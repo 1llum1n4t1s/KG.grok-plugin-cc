@@ -81,5 +81,16 @@ function assertCleanupPath(target: string, allowedRoot: string) {
 export function removeTempFixture(target: string, options?: fs.RmOptions) {
   // ローカル Windows 検証では親が専用一時領域を Prunlet で清掃する。
   if (process.platform === "win32" && process.env.GROK_TEST_DEFER_CLEANUP === "1") return;
-  return fs.rmSync(assertCleanupPath(target, path.resolve(os.tmpdir())), options);
+  const resolved = assertCleanupPath(target, path.resolve(os.tmpdir()));
+  // Windows can keep a killed process's handles briefly; retry transient lock errors
+  // here because Bun's fs.rmSync does not guarantee Node's maxRetries behavior.
+  for (let attempt = 0; ; attempt += 1) {
+    try { return fs.rmSync(resolved, options); }
+    catch (error) {
+      if (attempt >= 10 || !TRANSIENT_REMOVE_ERRORS.has(error?.code)) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
+  }
 }
+
+const TRANSIENT_REMOVE_ERRORS = new Set(["EBUSY", "EPERM", "ENOTEMPTY"]);

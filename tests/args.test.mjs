@@ -1,9 +1,245 @@
 import assert from "node:assert/strict";
-import test from "node:test";
-import { splitRawArgumentString } from "../plugins/grok/scripts/lib/args.mjs";
-test("raw argument parser preserves Windows path separators", () => {
-    assert.deepEqual(splitRawArgumentString('--cwd C:\\Users\\IMT\\dev\\repo --focus "review this path"'), ["--cwd", "C:\\Users\\IMT\\dev\\repo", "--focus", "review this path"]);
+import { describe, it } from "node:test";
+import { parseArgs, splitRawArgumentString } from "../plugins/grok/scripts/lib/args.mjs";
+// エラーメッセージの照合が実行環境の言語に左右されないよう、表示言語を英語に固定する。
+process.env.GROK_PLUGIN_LANGUAGE = "en";
+const CONFIG = {
+    valueOptions: ["model", "limit"],
+    booleanOptions: ["wait", "write"],
+    aliasMap: { m: "model", w: "wait", cwd: "model" }
+};
+describe("parseArgs", () => {
+    describe("positionals", () => {
+        it("an empty argument list", () => {
+            assert.deepStrictEqual(parseArgs([], CONFIG), { options: {}, positionals: [] });
+        });
+        it("a bare word", () => {
+            assert.deepStrictEqual(parseArgs(["focus"], CONFIG), { options: {}, positionals: ["focus"] });
+        });
+        it("a lone dash", () => {
+            assert.deepStrictEqual(parseArgs(["-"], CONFIG), { options: {}, positionals: ["-"] });
+        });
+        it("a bare word between two flags", () => {
+            assert.deepStrictEqual(parseArgs(["--wait", "focus", "--write"], CONFIG), {
+                options: { wait: true, write: true },
+                positionals: ["focus"]
+            });
+        });
+        it("no config at all", () => {
+            assert.deepStrictEqual(parseArgs(["--wait", "focus"]), { options: {}, positionals: ["--wait", "focus"] });
+        });
+    });
+    describe("long boolean options", () => {
+        it("a flag without a value", () => {
+            assert.deepStrictEqual(parseArgs(["--wait"], CONFIG).options, { wait: true });
+        });
+        it("a flag set to false inline", () => {
+            assert.deepStrictEqual(parseArgs(["--wait=false"], CONFIG).options, { wait: false });
+        });
+        it("a flag set to true inline", () => {
+            assert.deepStrictEqual(parseArgs(["--wait=true"], CONFIG).options, { wait: true });
+        });
+        it("a flag set to any other inline text", () => {
+            assert.deepStrictEqual(parseArgs(["--wait=no"], CONFIG).options, { wait: true });
+        });
+        it("a flag given through a long alias", () => {
+            assert.deepStrictEqual(parseArgs(["--w"], CONFIG).options, { wait: true });
+        });
+        it("a flag that does not consume the next word", () => {
+            assert.deepStrictEqual(parseArgs(["--wait", "false"], CONFIG), {
+                options: { wait: true },
+                positionals: ["false"]
+            });
+        });
+    });
+    describe("long value options", () => {
+        it("a value in the next word", () => {
+            assert.deepStrictEqual(parseArgs(["--model", "grok-4"], CONFIG), { options: { model: "grok-4" }, positionals: [] });
+        });
+        it("a value inline", () => {
+            assert.deepStrictEqual(parseArgs(["--model=grok-4"], CONFIG).options, { model: "grok-4" });
+        });
+        it("an inline value that contains an equals sign", () => {
+            assert.deepStrictEqual(parseArgs(["--model=a=b"], CONFIG).options, { model: "a=b" });
+        });
+        it("an empty inline value", () => {
+            assert.deepStrictEqual(parseArgs(["--model="], CONFIG).options, { model: "" });
+        });
+        it("an empty word as the value", () => {
+            assert.deepStrictEqual(parseArgs(["--model", ""], CONFIG).options, { model: "" });
+        });
+        it("a value that looks like a flag", () => {
+            assert.deepStrictEqual(parseArgs(["--model", "--wait"], CONFIG), { options: { model: "--wait" }, positionals: [] });
+        });
+        it("a negative number as the value", () => {
+            assert.deepStrictEqual(parseArgs(["--limit", "-5"], CONFIG).options, { limit: "-5" });
+        });
+        it("a value given through a long alias", () => {
+            assert.deepStrictEqual(parseArgs(["--cwd", "dir"], CONFIG).options, { model: "dir" });
+        });
+        it("a repeated option keeps the last value", () => {
+            assert.deepStrictEqual(parseArgs(["--model", "a", "--model", "b"], CONFIG).options, { model: "b" });
+        });
+        it("no value after the option", () => {
+            assert.throws(() => parseArgs(["--model"], CONFIG), new Error("Missing value for --model"));
+        });
+        it("no value after an aliased option names the typed alias", () => {
+            assert.throws(() => parseArgs(["--cwd"], CONFIG), new Error("Missing value for --cwd"));
+        });
+    });
+    describe("short options", () => {
+        it("a boolean flag", () => {
+            assert.deepStrictEqual(parseArgs(["-w"], CONFIG).options, { wait: true });
+        });
+        it("a boolean flag named directly", () => {
+            assert.deepStrictEqual(parseArgs(["-x"], { booleanOptions: ["x"] }).options, { x: true });
+        });
+        it("a value in the next word", () => {
+            assert.deepStrictEqual(parseArgs(["-m", "grok-4"], CONFIG), { options: { model: "grok-4" }, positionals: [] });
+        });
+        it("no value after the option", () => {
+            assert.throws(() => parseArgs(["-m"], CONFIG), new Error("Missing value for -m"));
+        });
+        it("an unknown flag is kept as a word", () => {
+            assert.deepStrictEqual(parseArgs(["-z", "--wait"], CONFIG), { options: { wait: true }, positionals: ["-z"] });
+        });
+    });
+    describe("unknown long options", () => {
+        it("an unknown flag among known flags", () => {
+            assert.deepStrictEqual(parseArgs(["--wait", "--unknown", "--write"], CONFIG), {
+                options: { wait: true, write: true },
+                positionals: ["--unknown"]
+            });
+        });
+        it("an unknown flag with an inline value", () => {
+            assert.deepStrictEqual(parseArgs(["--unknown=1"], CONFIG), { options: {}, positionals: ["--unknown=1"] });
+        });
+    });
+    describe("the double-dash terminator", () => {
+        it("flags after the terminator", () => {
+            assert.deepStrictEqual(parseArgs(["--wait", "--", "--write", "-w", "text"], CONFIG), {
+                options: { wait: true },
+                positionals: ["--write", "-w", "text"]
+            });
+        });
+        it("a second terminator after the first", () => {
+            assert.deepStrictEqual(parseArgs(["--", "--", "x"], CONFIG).positionals, ["--", "x"]);
+        });
+        it("a terminator with nothing after it", () => {
+            assert.deepStrictEqual(parseArgs(["--"], CONFIG), { options: {}, positionals: [] });
+        });
+    });
+    describe("stopAtFirstPositional", () => {
+        const STOP = { ...CONFIG, stopAtFirstPositional: true };
+        it("a known flag inside the body", () => {
+            assert.deepStrictEqual(parseArgs(["fix", "--write"], STOP), { options: {}, positionals: ["fix", "--write"] });
+        });
+        it("a value option inside the body", () => {
+            assert.deepStrictEqual(parseArgs(["fix", "--model", "x"], STOP).positionals, ["fix", "--model", "x"]);
+        });
+        it("flags before the body", () => {
+            assert.deepStrictEqual(parseArgs(["--wait", "-m", "grok-4", "fix", "--write"], STOP), {
+                options: { wait: true, model: "grok-4" },
+                positionals: ["fix", "--write"]
+            });
+        });
+        it("an unknown long flag starts the body", () => {
+            assert.deepStrictEqual(parseArgs(["--unknown", "--write"], STOP), { options: {}, positionals: ["--unknown", "--write"] });
+        });
+        it("an unknown short flag starts the body", () => {
+            assert.deepStrictEqual(parseArgs(["-z", "--write"], STOP), { options: {}, positionals: ["-z", "--write"] });
+        });
+        it("a lone dash starts the body", () => {
+            assert.deepStrictEqual(parseArgs(["-", "--write"], STOP), { options: {}, positionals: ["-", "--write"] });
+        });
+        it("a terminator before the body", () => {
+            assert.deepStrictEqual(parseArgs(["--", "--write"], STOP), { options: {}, positionals: ["--write"] });
+        });
+        it("a terminator inside the body is kept", () => {
+            assert.deepStrictEqual(parseArgs(["fix", "--", "x"], STOP).positionals, ["fix", "--", "x"]);
+        });
+        it("a missing value before the body", () => {
+            assert.throws(() => parseArgs(["--model"], STOP), new Error("Missing value for --model"));
+        });
+    });
 });
-test("raw argument parser still supports escaped spaces and quotes", () => {
-    assert.deepEqual(splitRawArgumentString('one two\\ three "four\\\"five"'), ["one", "two three", 'four"five']);
+describe("splitRawArgumentString", () => {
+    describe("whitespace", () => {
+        it("an empty string", () => {
+            assert.deepStrictEqual(splitRawArgumentString(""), []);
+        });
+        it("only whitespace", () => {
+            assert.deepStrictEqual(splitRawArgumentString(" \t\n "), []);
+        });
+        it("one word", () => {
+            assert.deepStrictEqual(splitRawArgumentString("one"), ["one"]);
+        });
+        it("words separated by runs of spaces, tabs and newlines", () => {
+            assert.deepStrictEqual(splitRawArgumentString("  one \t two\n\nthree  "), ["one", "two", "three"]);
+        });
+        it("non-ASCII words", () => {
+            assert.deepStrictEqual(splitRawArgumentString("日本語 テスト\u3000です"), ["日本語", "テスト", "です"]);
+        });
+    });
+    describe("quotes", () => {
+        it("a double-quoted phrase", () => {
+            assert.deepStrictEqual(splitRawArgumentString('--focus "review this path"'), ["--focus", "review this path"]);
+        });
+        it("a single-quoted phrase", () => {
+            assert.deepStrictEqual(splitRawArgumentString("--focus 'review this path'"), ["--focus", "review this path"]);
+        });
+        it("a quote of the other kind inside a quoted phrase", () => {
+            assert.deepStrictEqual(splitRawArgumentString(`"it's" 'say "hi"'`), ["it's", 'say "hi"']);
+        });
+        it("a quoted phrase glued to plain text", () => {
+            assert.deepStrictEqual(splitRawArgumentString('a"b c"d'), ["ab cd"]);
+        });
+        it("a quoted phrase that spans a newline", () => {
+            assert.deepStrictEqual(splitRawArgumentString('"a\nb"'), ["a\nb"]);
+        });
+        it("a quote that is never closed", () => {
+            assert.deepStrictEqual(splitRawArgumentString('"abc def'), ["abc def"]);
+        });
+        it("an empty pair of quotes", () => {
+            assert.deepStrictEqual(splitRawArgumentString('--focus ""'), ["--focus"]);
+        });
+        it("an empty pair of quotes (bug: should stay as an empty argument)", { skip: "空の引用符 \"\" がトークンとして残らず消える（空引数を渡せない。意図は未確認）" }, () => {
+            assert.deepStrictEqual(splitRawArgumentString('--focus ""'), ["--focus", ""]);
+        });
+    });
+    describe("backslashes", () => {
+        it("a Windows path", () => {
+            assert.deepStrictEqual(splitRawArgumentString("C:\\Users\\IMT\\repo"), ["C:\\Users\\IMT\\repo"]);
+        });
+        it("an escaped backslash", () => {
+            assert.deepStrictEqual(splitRawArgumentString("a\\\\b"), ["a\\b"]);
+        });
+        it("an escaped space", () => {
+            assert.deepStrictEqual(splitRawArgumentString("two\\ three"), ["two three"]);
+        });
+        it("an escaped newline outside quotes", () => {
+            assert.deepStrictEqual(splitRawArgumentString("a\\\nb"), ["a\nb"]);
+        });
+        it("an escaped double quote outside quotes", () => {
+            assert.deepStrictEqual(splitRawArgumentString('say \\"hi\\"'), ["say", '"hi"']);
+        });
+        it("an escaped single quote outside quotes", () => {
+            assert.deepStrictEqual(splitRawArgumentString("it\\'s"), ["it's"]);
+        });
+        it("an escaped quote of the same kind inside quotes", () => {
+            assert.deepStrictEqual(splitRawArgumentString('"four\\"five"'), ['four"five']);
+        });
+        it("an escaped quote of the other kind inside quotes keeps its backslash", () => {
+            assert.deepStrictEqual(splitRawArgumentString("\"a\\'b\""), ["a\\'b"]);
+        });
+        it("an escaped space inside quotes keeps its backslash", () => {
+            assert.deepStrictEqual(splitRawArgumentString('"a\\ b"'), ["a\\ b"]);
+        });
+        it("a backslash before an ordinary letter", () => {
+            assert.deepStrictEqual(splitRawArgumentString("a\\nb"), ["a\\nb"]);
+        });
+        it("a backslash at the end of the string", () => {
+            assert.deepStrictEqual(splitRawArgumentString("a\\"), ["a\\"]);
+        });
+    });
 });

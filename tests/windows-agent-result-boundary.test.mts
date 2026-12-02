@@ -1,45 +1,78 @@
-import test from "node:test";
+import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import vm from "node:vm";
 
-const grok = fs.readFileSync(new URL("../plugins/grok/scripts/lib/grok.mjs", import.meta.url), "utf8");
-const withGrok = grok.slice(grok.indexOf("async function withGrok"), grok.indexOf("function findSessionConfigOption"));
+import { runAndClose } from "../plugins/grok/scripts/lib/owned-client.mjs";
 
-test("owned agent cleanup uncertainty survives return and failure outcomes", async () => {
-  for (const outcome of ["returned", "handler-throw", "close-throw", "both-throw", "confirmed"]) {
-    const original = new Error("handler failed");
-    const closeError = new Error("close failed");
-    const context = vm.createContext({ process: { env: {} },
-      GrokAcpClient: { connectForeground: async () => ({
-        closeStopUnconfirmed: false,
-        async close() {
-          this.closeStopUnconfirmed = outcome !== "confirmed";
-          if (["close-throw", "both-throw"].includes(outcome)) throw closeError;
-        }
-      }) } });
-    vm.runInContext(withGrok, context);
-    const run = context.withGrok("mock", async () => {
-      if (["handler-throw", "both-throw"].includes(outcome)) throw original;
-      return { status: "completed", turnStopUnconfirmed: false };
-    });
-    const uncertain = outcome !== "confirmed";
-    if (["handler-throw", "close-throw", "both-throw"].includes(outcome)) {
-      await assert.rejects(run, (error) => {
-        assert.equal(error, outcome === "close-throw" ? closeError : original, outcome);
-        assert.equal((error as Error & { turnStopUnconfirmed?: boolean }).turnStopUnconfirmed === true, uncertain, outcome);
-        return true;
-      });
-    } else {
-      assert.equal((await run).turnStopUnconfirmed, uncertain, outcome);
+process.env.GROK_PLUGIN_LANGUAGE = "en";
+
+type Uncertain = Error & { turnStopUnconfirmed?: boolean };
+
+/** close() が停止未確認を残すか・投げるかを表で選ぶ偽クライアント。 */
+function fakeClient({ unconfirmed = false, closeError = null as Error | null } = {}) {
+  const client = {
+    closeStopUnconfirmed: false,
+    closed: 0,
+    async close() {
+      client.closed += 1;
+      client.closeStopUnconfirmed = unconfirmed;
+      if (closeError) throw closeError;
     }
-  }
-});
+  };
+  return client;
+}
 
-test("owned agent startup failure retains unconfirmed stop proof", async () => {
-  const error = Object.assign(new Error("startup failed"), { turnStopUnconfirmed: true });
-  const context = vm.createContext({ process: { env: {} },
-    GrokAcpClient: { connectForeground: async () => { throw error; } } });
-  vm.runInContext(withGrok, context);
-  await assert.rejects(context.withGrok("mock", () => {}), (actual) => actual === error && (actual as typeof error).turnStopUnconfirmed);
+describe("owned agent cleanup uncertainty", () => {
+  it("is added to a returned object when the stop is unconfirmed", async () => {
+    const client = fakeClient({ unconfirmed: true });
+    const result = await runAndClose(client, async () => ({ status: "completed", turnStopUnconfirmed: false }));
+    assert.deepEqual(result, { status: "completed", turnStopUnconfirmed: true });
+  });
+  it("is absent when the stop is confirmed", async () => {
+    const client = fakeClient();
+    const result = await runAndClose(client, async () => ({ status: "completed", turnStopUnconfirmed: false }));
+    assert.deepEqual(result, { status: "completed", turnStopUnconfirmed: false });
+    assert.equal(client.closed, 1);
+  });
+  it("fails the call when the stop is unconfirmed and the handler returned a non-object", async () => {
+    const client = fakeClient({ unconfirmed: true });
+    await assert.rejects(runAndClose(client, async () => "text"), (error: Uncertain) => {
+      assert.equal(error.message, "Direct Grok agent stop could not be confirmed.");
+      assert.equal(error.turnStopUnconfirmed, true);
+      return true;
+    });
+  });
+  it("is added to the handler error", async () => {
+    const original = new Error("handler failed") as Uncertain;
+    const client = fakeClient({ unconfirmed: true });
+    await assert.rejects(runAndClose(client, async () => { throw original; }), (error) => error === original && original.turnStopUnconfirmed === true);
+  });
+  it("is not added to the handler error when the stop is confirmed", async () => {
+    const original = new Error("handler failed") as Uncertain;
+    const client = fakeClient();
+    await assert.rejects(runAndClose(client, async () => { throw original; }), (error) => error === original && original.turnStopUnconfirmed === undefined);
+    assert.equal(client.closed, 1);
+  });
+  it("wraps a handler failure that is not an object", async () => {
+    const client = fakeClient({ unconfirmed: true });
+    await assert.rejects(runAndClose(client, async () => { throw "plain"; }), (error: Uncertain) => error.message === "plain" && error.turnStopUnconfirmed === true);
+  });
+  it("is added to the close error", async () => {
+    const closeError = new Error("close failed") as Uncertain;
+    const client = fakeClient({ closeError });
+    await assert.rejects(runAndClose(client, async () => ({ status: "completed" })), (error) => error === closeError && closeError.turnStopUnconfirmed === true);
+  });
+  it("keeps the handler error when close also fails", async () => {
+    const original = new Error("handler failed") as Uncertain;
+    const closeError = new Error("close failed") as Uncertain;
+    const client = fakeClient({ closeError });
+    await assert.rejects(runAndClose(client, async () => { throw original; }), (error) => error === original && original.turnStopUnconfirmed === true);
+    assert.equal(closeError.turnStopUnconfirmed, undefined);
+  });
+  it("passes the client to the handler and closes it exactly once", async () => {
+    const client = fakeClient();
+    let received: unknown;
+    await runAndClose(client, async (given) => { received = given; return {}; });
+    assert.equal(received, client);
+    assert.equal(client.closed, 1);
+  });
 });

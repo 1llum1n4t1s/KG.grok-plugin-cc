@@ -2,7 +2,7 @@ import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import fs from "node:fs";
 import path from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 
 import {
@@ -10,7 +10,10 @@ import {
   ensureGitRepository,
   resolveReviewTarget
 } from "../plugins/grok/scripts/lib/git.mjs";
-import { grokFixtureEnv, initGitRepo as initBaseGitRepo, makeTempDir, removeTempFixture, run } from "./helpers.mjs";
+import { grokFixtureEnv, initGitRepo as initBaseGitRepo, makeTempDir, removeTempFixture, run as runBase } from "./helpers.mjs";
+
+// 引数は常にシェルを通さず直接起動する（Windows の cmd.exe 経由は 1 回あたり約 100 ms かかるため）。
+const run: typeof runBase = (command, args, options = {}) => runBase(command, args, { shell: false, ...options });
 
 // 出力文言の検証が実行環境の表示言語に左右されないよう、英語に固定する。
 process.env.GROK_PLUGIN_LANGUAGE = "en";
@@ -22,11 +25,19 @@ function registerFixtureCleanup(t: import('node:test').TestContext, cwd: string)
   });
 }
 
+// 空のリポジトリをファイル単位で 1 回だけ作り、各テストへはコピーで渡す（git init と config の起動を避ける）。
+let templateRepo: string | null = null;
+after(() => { if (templateRepo) removeTempFixture(templateRepo, { recursive: true, force: true }); });
+
 function initGitRepo(cwd) {
-  initBaseGitRepo(cwd);
-  // snapshot の対応範囲を fixture 自身で指定し、利用者の global 設定に依存させない。
-  run("git", ["config", "core.autocrlf", "false"], { cwd });
-  run("git", ["config", "core.filemode", "false"], { cwd });
+  if (!templateRepo) {
+    templateRepo = makeTempDir("grok-plugin-git-template-");
+    initBaseGitRepo(templateRepo);
+    // snapshot の対応範囲を fixture 自身で指定し、利用者の global 設定に依存させない。
+    run("git", ["config", "core.autocrlf", "false"], { cwd: templateRepo });
+    run("git", ["config", "core.filemode", "false"], { cwd: templateRepo });
+  }
+  fs.cpSync(path.join(templateRepo, ".git"), path.join(cwd, ".git"), { recursive: true });
 }
 
 function workingTreeValue(operation) {
@@ -113,35 +124,56 @@ test("default branch names with special characters are passed to git literally",
   }
 });
 
-test("resolveReviewTarget honors explicit base overrides", (t) => {
-  const cwd = makeTempDir();
-  registerFixtureCleanup(t, cwd);
-  initGitRepo(cwd);
-  fs.writeFileSync(path.join(cwd, "app.js"), "console.log('v1');\n");
-  run("git", ["add", "app.js"], { cwd });
-  run("git", ["commit", "-m", "init"], { cwd });
-  run("git", ["checkout", "-b", "feature/test"], { cwd });
-  fs.writeFileSync(path.join(cwd, "app.js"), "console.log('v2');\n");
-  run("git", ["add", "app.js"], { cwd });
-  run("git", ["commit", "-m", "change"], { cwd });
+// 実 git を使わず、spawnSync を差し替えて Git の応答を与える。起動した git の副コマンドを calls に残す。
+type GitReply = string | { status?: number; stdout?: string; stderr?: string } | undefined;
+function mockGit(t: import("node:test").TestContext, respond: (sub: string, rest: string[]) => GitReply = () => "") {
+  const calls: { sub: string; rest: string[] }[] = [];
+  t.mock.method(childProcess, "spawnSync", (_command, args) => {
+    const { sub, rest } = gitQuery(args);
+    calls.push({ sub, rest });
+    let reply = respond(sub, rest);
+    if (reply === undefined && sub === "rev-parse") reply = rest.includes("--show-toplevel") ? process.cwd() : "a".repeat(40);
+    if (typeof reply === "string" || reply === undefined) return { status: 0, stdout: reply ?? "", stderr: "" };
+    return { status: 0, stdout: "", stderr: "", ...reply };
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  return calls;
+}
 
-  const target = resolveReviewTarget(cwd, { base: "main" });
+test("resolveReviewTarget keeps an explicit scope or base without inferring a default branch", (t) => {
+  const calls = mockGit(t);
+  assert.deepEqual({ ...resolveReviewTarget(process.cwd(), { base: "main" }) }, { mode: "branch", label: "branch diff against main", baseRef: "main", explicit: true });
+  assert.equal(resolveReviewTarget(process.cwd(), { scope: "repo" }).mode, "repo");
+  assert.equal(resolveReviewTarget(process.cwd(), { scope: "working-tree" }).mode, "working-tree");
+  assert.throws(() => resolveReviewTarget(process.cwd(), { scope: "repo", base: "main" }), /--base does not apply to --scope repo/);
+  assert.deepEqual([...new Set(calls.map(({ sub }) => sub))], ["rev-parse"]);
+});
 
-  assert.equal(target.mode, "branch");
-  assert.equal(target.baseRef, "main");
+test("default branch detection prefers origin/HEAD, then main, master and trunk", (t) => {
+  const refs = new Set<string>();
+  let originHead: string | null = null;
+  mockGit(t, (sub, rest) => {
+    if (sub === "symbolic-ref") return originHead ? originHead : { status: 1 };
+    if (sub === "show-ref") return { status: refs.has(rest.at(-1)!) ? 0 : 1 };
+    return undefined;
+  });
+  const base = () => resolveReviewTarget(process.cwd(), { scope: "branch" }).baseRef;
+  refs.add("refs/heads/master").add("refs/remotes/origin/trunk");
+  assert.equal(base(), "master");
+  refs.add("refs/remotes/origin/main");
+  assert.equal(base(), "origin/main");
+  refs.add("refs/heads/main");
+  assert.equal(base(), "main");
+  originHead = "refs/remotes/origin/develop\n";
+  assert.equal(base(), "develop");
 });
 
 test("resolveReviewTarget requires an explicit base when no default branch can be inferred", (t) => {
-  const cwd = makeTempDir();
-  registerFixtureCleanup(t, cwd);
-  initGitRepo(cwd);
-  fs.writeFileSync(path.join(cwd, "app.js"), "console.log('v1');\n");
-  run("git", ["add", "app.js"], { cwd });
-  run("git", ["commit", "-m", "init"], { cwd });
-  run("git", ["branch", "-m", "feature-only"], { cwd });
+  mockGit(t, (sub) => (sub === "symbolic-ref" || sub === "show-ref" ? { status: 1 } : undefined));
 
   assert.throws(
-    () => resolveReviewTarget(cwd, { scope: "branch" }),
+    () => resolveReviewTarget(process.cwd(), { scope: "branch" }),
     (error: Error) => {
       assert.match(error.message, /Unable to detect the repository default branch\. Pass --base <ref>/);
       if (process.platform === "win32") {
@@ -155,40 +187,22 @@ test("resolveReviewTarget requires an explicit base when no default branch can b
   );
 });
 
-test("repo scope audits the whole source even when the working tree is dirty", (t) => {
-  const cwd = makeTempDir();
-  registerFixtureCleanup(t, cwd);
-  initGitRepo(cwd);
-  fs.writeFileSync(path.join(cwd, "app.js"), "console.log('v1');\n");
-  run("git", ["add", "app.js"], { cwd });
-  run("git", ["commit", "-m", "init"], { cwd });
-  fs.writeFileSync(path.join(cwd, "app.js"), "console.log('DIRTY_DIFF_MARKER');\n");
-  fs.writeFileSync(path.join(cwd, "notes.txt"), "untracked\n");
+test("repo scope audits the whole source from file listings and never reads a diff", (t) => {
+  const calls = mockGit(t, (sub, rest) => {
+    if (sub === "ls-files") return rest.includes("--others") ? "notes.txt\0" : "app.js\0";
+    return undefined;
+  });
 
-  const target = resolveReviewTarget(cwd, { scope: "repo" });
-  const context = collectReviewContext(cwd, target);
+  const target = resolveReviewTarget(process.cwd(), { scope: "repo" });
+  const context = collectReviewContext(process.cwd(), target);
 
   assert.equal(target.mode, "repo");
   assert.equal(context.inputMode, "self-collect");
-  assert.match(context.content, /## Tracked Files/);
-  assert.match(context.content, /^app\.js$/m);
-  assert.match(context.content, /## Untracked Files/);
-  assert.match(context.content, /^notes\.txt$/m);
+  assert.match(context.content, /## Tracked Files\n\napp\.js\n/);
+  assert.match(context.content, /## Untracked Files\n\nnotes\.txt\n/);
   assert.match(context.collectionGuidance, /ignore the current uncommitted diff/i);
   // 監査コンテキストには差分もファイル内容も入れない。中身は Grok が自分で読む。
-  assert.doesNotMatch(context.content, /DIRTY_DIFF_MARKER/);
-  assert.doesNotMatch(context.content, /Unstaged Diff/);
-});
-
-test("repo scope rejects --base because an audit is not a diff", (t) => {
-  const cwd = makeTempDir();
-  registerFixtureCleanup(t, cwd);
-  initGitRepo(cwd);
-  fs.writeFileSync(path.join(cwd, "app.js"), "console.log('v1');\n");
-  run("git", ["add", "app.js"], { cwd });
-  run("git", ["commit", "-m", "init"], { cwd });
-
-  assert.throws(() => resolveReviewTarget(cwd, { scope: "repo", base: "main" }), /--base does not apply to --scope repo/);
+  assert.deepEqual(calls.filter(({ sub }) => ["diff", "show", "status"].includes(sub)), []);
 });
 
 test("collectReviewContext fails closed on an untracked nested repository in working tree review", (t) => {
@@ -397,68 +411,55 @@ function initQuotePathRepo(t: import('node:test').TestContext) {
   return cwd;
 }
 
-test("branch review lists non-ASCII changed files without Git path quoting", (t) => {
+// 実 Git が core.quotePath=true でも、-z と core.quotePath=false の指定で本物の名前を返すことを 1 つのリポジトリで確かめる。
+test("review lists non-ASCII files without Git path quoting in branch, diff and audit views", (t) => {
   const cwd = initQuotePathRepo(t);
   run("git", ["checkout", "-b", "feature/non-ascii"], { cwd });
-  fs.writeFileSync(path.join(cwd, NON_ASCII_TRACKED), "content\n");
-  assert.equal(run("git", ["add", "--", NON_ASCII_TRACKED], { cwd, shell: false }).status, 0);
-  run("git", ["commit", "-m", "add non-ascii"], { cwd });
-
-  const target = resolveReviewTarget(cwd, { base: "main" });
-  const context = collectReviewContext(cwd, target, { includeDiff: false });
-
-  assert.deepEqual(context.changedFiles, [NON_ASCII_TRACKED]);
-  const changed = context.content.split("## Changed Files\n\n")[1];
-  assert.ok(changed, context.content);
-  assert.match(changed, new RegExp(`^${NON_ASCII_TRACKED}$`, "m"));
-  assert.doesNotMatch(changed, /\\[0-7]{3}/);
-});
-
-test("repository audit lists non-ASCII tracked and untracked files without Git path quoting", (t) => {
-  const cwd = initQuotePathRepo(t);
   fs.writeFileSync(path.join(cwd, NON_ASCII_TRACKED), "content\n");
   assert.equal(run("git", ["add", "--", NON_ASCII_TRACKED], { cwd, shell: false }).status, 0);
   run("git", ["commit", "-m", "add non-ascii"], { cwd });
   fs.writeFileSync(path.join(cwd, NON_ASCII_UNTRACKED), "note\n");
 
-  const context = collectReviewContext(cwd, resolveReviewTarget(cwd, { scope: "repo" }));
-
-  assert.deepEqual(context.changedFiles, ["app.js", NON_ASCII_TRACKED]);
-  const tracked = context.content.split("## Tracked Files\n\n")[1].split("\n## Untracked Files")[0];
-  const untracked = context.content.split("## Untracked Files\n\n")[1].split("\n## Recent Commits")[0];
-  assert.match(tracked, new RegExp(`^${NON_ASCII_TRACKED}$`, "m"));
-  assert.match(untracked, new RegExp(`^${NON_ASCII_UNTRACKED}$`, "m"));
-  assert.doesNotMatch(tracked + untracked, /\\[0-7]{3}/);
-  assert.match(context.summary, /2 tracked and 1 untracked file\(s\)/);
-});
-
-test("branch review diff and stat keep a Japanese filename unquoted when core.quotePath is true", (t) => {
-  const cwd = initQuotePathRepo(t);
-  run("git", ["checkout", "-b", "feature/non-ascii"], { cwd });
-  fs.writeFileSync(path.join(cwd, NON_ASCII_TRACKED), "content\n");
-  assert.equal(run("git", ["add", "--", NON_ASCII_TRACKED], { cwd, shell: false }).status, 0);
-  run("git", ["commit", "-m", "add non-ascii"], { cwd });
-
   const quoted = run("git", ["-c", "core.quotePath=true", "diff", "--stat", "main...HEAD"], { cwd, shell: false });
   assert.match(quoted.stdout, /\\[0-7]{3}/, quoted.stdout);
 
-  const context = collectReviewContext(cwd, resolveReviewTarget(cwd, { base: "main" }));
-  const stat = context.content.split("## Diff Stat\n\n")[1]?.split("\n## ")[0] ?? "";
-  const diff = context.content.split("## Branch Diff\n\n")[1] ?? "";
-  assert.match(stat, new RegExp(NON_ASCII_TRACKED.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  const target = resolveReviewTarget(cwd, { base: "main" });
+  const light = collectReviewContext(cwd, target, { includeDiff: false });
+  assert.deepEqual(light.changedFiles, [NON_ASCII_TRACKED]);
+  const changed = light.content.split("## Changed Files\n\n")[1];
+  assert.ok(changed, light.content);
+  assert.match(changed, new RegExp(`^${NON_ASCII_TRACKED}$`, "m"));
+  assert.doesNotMatch(changed, /\\[0-7]{3}/);
+
+  const full = collectReviewContext(cwd, target);
+  const stat = full.content.split("## Diff Stat\n\n")[1]?.split("\n## ")[0] ?? "";
+  const diff = full.content.split("## Branch Diff\n\n")[1] ?? "";
+  assert.match(stat, /日本語 file\.txt/);
   assert.match(diff, /diff --git a\/日本語 file\.txt b\/日本語 file\.txt/);
   assert.doesNotMatch(`${stat}\n${diff}`, /\\[0-7]{3}/);
+
+  const audit = collectReviewContext(cwd, resolveReviewTarget(cwd, { scope: "repo" }));
+  assert.deepEqual(audit.changedFiles, ["app.js", NON_ASCII_TRACKED]);
+  const tracked = audit.content.split("## Tracked Files\n\n")[1].split("\n## Untracked Files")[0];
+  const untracked = audit.content.split("## Untracked Files\n\n")[1].split("\n## Recent Commits")[0];
+  assert.match(tracked, new RegExp(`^${NON_ASCII_TRACKED}$`, "m"));
+  assert.match(untracked, new RegExp(`^${NON_ASCII_UNTRACKED}$`, "m"));
+  assert.doesNotMatch(tracked + untracked, /\\[0-7]{3}/);
+  assert.match(audit.summary, /2 tracked and 1 untracked file\(s\)/);
 });
 
+// 双方向制御は Git が引用せずそのまま出すため、受け取った diff を git() が逃がすことを fake の出力で確かめる。
 test("branch review diff escapes a bidi control in a filename without quoting Japanese", (t) => {
-  const cwd = initQuotePathRepo(t);
-  run("git", ["checkout", "-b", "feature/bidi"], { cwd });
   const sneaky = `report${"\u202E"}txt.js`;
-  fs.writeFileSync(path.join(cwd, sneaky), "content\n");
-  fs.writeFileSync(path.join(cwd, "日本語 file.txt"), "内容\n");
-  assert.equal(run("git", ["add", "--", sneaky, "日本語 file.txt"], { cwd, shell: false }).status, 0);
-  run("git", ["commit", "-m", "add bidi name"], { cwd });
-  const context = collectReviewContext(cwd, resolveReviewTarget(cwd, { base: "main" }));
+  mockGit(t, (sub, rest) => {
+    if (sub === "merge-base") return "b".repeat(40);
+    if (sub === "branch") return "feature";
+    if (sub === "diff" && rest.includes("--name-only")) return "a.js\0";
+    if (sub === "diff" && rest.includes("--raw")) return "";
+    if (sub === "diff") return `diff --git a/${sneaky} b/日本語 file.txt\n`;
+    return undefined;
+  });
+  const context = collectReviewContext(process.cwd(), { mode: "branch", baseRef: "main" });
   const diff = context.content.split("## Branch Diff\n\n")[1] ?? "";
   assert.match(diff, /\\u202e/);
   assert.doesNotMatch(diff, /\u202E/);

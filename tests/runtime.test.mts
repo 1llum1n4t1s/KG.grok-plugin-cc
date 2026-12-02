@@ -12,7 +12,6 @@ import { fileURLToPath } from "node:url";
 import { installFakeGrok } from "./fake-grok-fixture.mjs";
 import { makeTempDir, initGitRepo, removeTempFixture, run } from "./helpers.mjs";
 import { normalizeLanguageTag } from "../plugins/grok/scripts/lib/language.mjs";
-import { validateReviewResultShape } from "../plugins/grok/scripts/lib/render.mjs";
 import { classifyShellCommand } from "../plugins/grok/scripts/lib/shell-allowlist.mjs";
 
 // 出力文言の検証が実行環境の表示言語に左右されないよう、英語に固定する。
@@ -179,12 +178,19 @@ async function closeRuntimeFixture(f: RuntimeFixture) {
   }
 }
 
+// プロセス追跡（/proc・プロセスグループ）は POSIX 専用。Windows はフォルダーの削除だけを行う。
+function removeFixtureRoots(f: RuntimeFixture) {
+  for (const item of f.roots) removeTempFixture(item.file, { recursive: true, force: true });
+}
+
 test.afterEach(async () => {
-  if (!trackedPosix) return;
   const fixtures = runtimeFixtures.splice(0);
   const failures = [];
   for (const f of fixtures) {
-    try { await closeRuntimeFixture(f); } catch (error) { failures.push(error); }
+    try {
+      if (trackedPosix) await closeRuntimeFixture(f);
+      else removeFixtureRoots(f);
+    } catch (error) { failures.push(error); }
   }
   if (failures.length) throw new AggregateError(failures, "Runtime fixture cleanup could not be confirmed");
 });
@@ -300,24 +306,42 @@ childProcess.spawn = () => Object.assign(new EventEmitter(), { pid: process.pid 
   }
 });
 
+// git init・config・add・commit の 5 回の git 起動（Windows で約 0.6 秒）をテストごとに払わないよう、
+// ひな形のリポジトリをファイル単位で 1 回だけ作り、各テストはそのコピーから始める。
+let repoTemplate: string | undefined;
+function getRepoTemplate() {
+  if (repoTemplate) return repoTemplate;
+  const template = makeTempDir("grok-plugin-repo-template-");
+  initGitRepo(template);
+  fs.writeFileSync(path.join(template, "auth.js"), "export const a = 1;\n", "utf8");
+  run("git", ["add", "-A"], { cwd: template });
+  run("git", ["commit", "-m", "初期化"], { cwd: template });
+  repoTemplate = template;
+  return template;
+}
+test.after(() => {
+  if (repoTemplate) removeTempFixture(repoTemplate, { recursive: true, force: true });
+});
+
+function addFixtureRoot(f: RuntimeFixture, file: string) {
+  f.roots.push({ file, identity: fixtureIdentity(file) });
+}
+
 /** 偽 grok と使い捨ての git リポジトリを用意する。 */
 function setupWorkspace(scenario: import('./fake-grok-fixture.mjs').FakeGrokScenario) {
   const f: RuntimeFixture = { roots: [], links: [], owners: [] };
-  if (trackedPosix) runtimeFixtures.push(f);
+  runtimeFixtures.push(f);
   const fake = installFakeGrok(scenario);
   f.fake = fake;
-  if (trackedPosix) { const root: { file: string; identity?: FixtureIdentity } = { file: fake.binDir }; f.roots.push(root); root.identity = fixtureIdentity(root.file); }
+  addFixtureRoot(f, fake.binDir);
   const repo = makeTempDir("grok-plugin-repo-");
   f.repo = repo;
-  if (trackedPosix) { const root: { file: string; identity?: FixtureIdentity } = { file: repo }; f.roots.push(root); root.identity = fixtureIdentity(root.file); }
-  initGitRepo(repo);
-  fs.writeFileSync(path.join(repo, "auth.js"), "export const a = 1;\n", "utf8");
-  run("git", ["add", "-A"], { cwd: repo });
-  run("git", ["commit", "-m", "初期化"], { cwd: repo });
+  addFixtureRoot(f, repo);
+  fs.cpSync(getRepoTemplate(), repo, { recursive: true });
   fs.writeFileSync(path.join(repo, "auth.js"), "export const a = 2;\n", "utf8");
   const dataDir = makeTempDir("grok-plugin-data-");
   f.dataDir = dataDir;
-  if (trackedPosix) { const root: { file: string; identity?: FixtureIdentity } = { file: dataDir }; f.roots.push(root); root.identity = fixtureIdentity(root.file); }
+  addFixtureRoot(f, dataDir);
   const env: NodeJS.ProcessEnv = { ...fake.env, CLAUDE_PLUGIN_DATA: dataDir };
   if (trackedPosix) {
     f.trackingLog = path.join(dataDir, "process-ownership.jsonl");
@@ -423,33 +447,7 @@ for (const command of ["review", "adversarial-review", "audit"]) {
   });
 }
 
-// スキーマ違反の判定そのものは validateReviewResultShape の単体テストで確かめる。
-// 正常形を基準に 1 箇所だけ壊し、狙った検査で拒否されることをメッセージで固定する。
-for (const [name, mutate, message] of [
-  ["extra top-level property", data => { data.extra = "dummy"; }, /unexpected property/i],
-  ["extra finding property", data => { data.findings[0].extra = "dummy"; }, /unexpected property/i],
-  ["invalid finding severity", data => { data.findings[0].severity = "urgent"; }, /invalid `severity`/i],
-  ["finding missing its body", data => { delete data.findings[0].body; }, /invalid `body`/i]
-] as [string, (data: Record<string, any>) => void, RegExp][]) {
-  test(`review schema unit: rejects ${name}`, () => {
-    const data = JSON.parse(REVIEW_JSON);
-    assert.equal(validateReviewResultShape(data), null, "the baseline review must be valid");
-    mutate(data);
-    assert.match(validateReviewResultShape(data), message);
-  });
-}
-
-// 旧 E2E の fixture（不正な enum と必須項目の欠落を同時に含む）もそのまま拒否されること。
-test("review schema unit: rejects the combined malformed finding fixture", () => {
-  // body は severity より先に検査される。種類まで見て、空でない文字列だけでは通さない。
-  assert.match(validateReviewResultShape({
-    verdict: "approve",
-    summary: "Looks fine.",
-    findings: [{ severity: "urgent", title: "Bad enum" }],
-    next_steps: []
-  }), /Finding 1 has invalid `body`/);
-});
-
+// スキーマ違反の各判定は tests/render.test.mts の validateReviewResultShape の単体テストが担う。
 // companion がスキーマ違反を結果として公開せず、失敗として返す配線は E2E 1 件で確かめる。
 test("review schema contract: rejects an extra top-level property in the direct result", () => {
   const data = JSON.parse(REVIEW_JSON);
@@ -1128,7 +1126,9 @@ test("plain task explains why the turn is incomplete on stderr", () => {
     for (const pattern of scenario.absent) assert.doesNotMatch(result.stderr, pattern);
   }
   // 拒否のみで状態が completed / end_turn のときは、矛盾する「完了しなかった」行を出さず、拒否件数だけを出す。
-  const denied = setupWorkspace({ replies: [{ requestClientFileWrite: { path: path.join(makeTempDir("grok-denied-write-"), "forbidden"), content: "no" }, text: "answer" }] });
+  const deniedDir = makeTempDir("grok-denied-write-");
+  const denied = setupWorkspace({ replies: [{ requestClientFileWrite: { path: path.join(deniedDir, "forbidden"), content: "no" }, text: "answer" }] });
+  addFixtureRoot(runtimeFixtures[runtimeFixtures.length - 1], deniedDir);
   const deniedResult = companion(["task", "inspect"], { repo: denied.repo, env: { ...denied.env, GROK_PLUGIN_LANGUAGE: "en" } });
   assert.equal(deniedResult.status, 1, deniedResult.stderr);
   assert.doesNotMatch(deniedResult.stderr, /Grok turn did not complete/);
@@ -1313,20 +1313,13 @@ ${result.stderr}`);
 });
 
 test("read-only rescue permits built-in WebFetch but denies ambiguous or write-capable requests", { timeout: 45000 }, () => {
-  // 実障害と同じ ACP 要求を再生し、未知ツール・追加引数・非 HTTP URL の過剰許可も検出する。
+  // 実障害と同じ ACP 要求を再生する。各 URL・引数の判定は tests/classify-tool-call.test.mts の単体テストが担い、
+  // ここは「許可の配線」と「拒否の配線」を 1 件ずつ確かめる。
   const url = "https://raw.githubusercontent.com/ip7z/7zip/26.03/C/LzmaEnc.c";
   const fetchCall = { title: `Fetch: ${url}`, kind: "fetch", rawInput: { variant: "WebFetch", url } };
   const cases = [
     { name: "builtin", call: fetchCall, allowed: true },
-    { name: "http", call: { ...fetchCall, rawInput: { variant: "WebFetch", url: "http://example.com/" } }, allowed: true },
-    { name: "title-only", call: { title: fetchCall.title, rawInput: fetchCall.rawInput } },
-    { name: "other-variant", call: { ...fetchCall, rawInput: { variant: "Upload", url } } },
     { name: "post", call: { ...fetchCall, rawInput: { ...fetchCall.rawInput, method: "POST" } } },
-    { name: "output-file", call: { ...fetchCall, rawInput: { ...fetchCall.rawInput, output: "notes.txt" } } },
-    { name: "command", call: { ...fetchCall, rawInput: { ...fetchCall.rawInput, command: "echo hi > notes.txt" } } },
-    { name: "file-url", call: { ...fetchCall, rawInput: { variant: "WebFetch", url: "file:///secret" } } },
-    { name: "invalid-url", call: { ...fetchCall, rawInput: { variant: "WebFetch", url: "not a URL" } } },
-    { name: "credentials", call: { ...fetchCall, rawInput: { variant: "WebFetch", url: "https://user:password@example.com/" } } },
     { name: "no-once-option", call: { ...fetchCall, options: [{ optionId: "always", kind: "allow_always" }] } }
   ];
   for (const scenario of cases) {
@@ -1344,25 +1337,14 @@ test("read-only rescue permits built-in WebFetch but denies ambiguous or write-c
   }
 });
 
+// 各パスの判定は tests/shell-allowlist.test.mts の単体テストが担う。ここは許可と拒否の配線を 1 件ずつ確かめる。
 test("read-only task confines Test-Path to its repository", () => {
-  for (const scenario of ["inside", "outside", "linked-outside", "home-path", "ambiguous-segment", "alternate-stream", "command-suffix", "chained-command"]) {
+  for (const scenario of ["inside", "outside"]) {
     const workspace = setupWorkspace({});
-    const outsideDir = workspace.fake.binDir;
-    const linkPath = path.join(workspace.repo, "linked-outside");
-    if (scenario === "linked-outside") {
-      fs.symlinkSync(outsideDir, linkPath, process.platform === "win32" ? "junction" : "dir");
-      workspace.registerLink(linkPath);
-    }
     const target = scenario === "outside"
-      ? path.join(outsideDir, "candidate")
-      : scenario === "linked-outside"
-        ? path.join(linkPath, "candidate")
-        : scenario === "ambiguous-segment"
-          ? path.join(workspace.repo, ".. ", "candidate")
-          : scenario === "alternate-stream"
-            ? `${path.join(workspace.repo, "auth.js")}:stream`
-        : path.join(workspace.repo, "build", "candidate");
-    const command = `${scenario === "command-suffix" ? "Test-Path.cmd" : "Test-Path"} -LiteralPath "${scenario === "home-path" ? "~/secret" : target}"${scenario === "chained-command" ? " && git checkout ." : ""}`;
+      ? path.join(workspace.fake.binDir, "candidate")
+      : path.join(workspace.repo, "build", "candidate");
+    const command = `Test-Path -LiteralPath "${target}"`;
     fs.writeFileSync(workspace.env.FAKE_GROK_SCENARIO, JSON.stringify({
       replies: [{
         requestPermissionFor: { title: command, rawInput: { command } },
