@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 1.2.2
+
+- `grok:grok-rescue` recipes pass `--write` only when the user requested edits, and omit it for read-only work such as diagnosis, review, and research.
+- When `--background` is given, the review, adversarial-review, and audit entry points stop and say they run only in the foreground. `--wait` is documented as having no effect.
+- The documented minimum Bun version is now 1.4.5.
+
 ## 1.2.1
 
 - Added the Claude Code-only helper skill `grok-imagine-runtime`. Other skills can generate an image from their own steps under the same contract as `/grok:imagine`: one foreground run, no `--write`, and `--allow-api-billing` only when the user explicitly accepted the charge. `/grok:imagine` is unchanged.
