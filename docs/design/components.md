@@ -1,0 +1,21 @@
+# 主要コンポーネント（詳細）
+
+以下のパスは Git ルート基準。Claude 専用 helper と Codex 公開 skill は、それぞれの manifest が異なるディレクトリを公開し、ホスト固有の指示を混在させない。
+
+ランタイム、管理スクリプト、テストの正本は TypeScript の `.mts`。`pnpm build` で同じ場所へ `.mjs` を生成し、配布用の生成物も Git 管理する。Windows helper の正本は `plugins/grok/native/` の Rust と Cargo.lock。PowerShell / CMD 実装は使用しない。両ホストは Windows・macOS・Linux で Bun 1.4.5 以降または Node.js 22 以降を使い、`.mjs` を直接実行する。両方ある場合は `bun --no-env-file` を優先する。Windows の対応アーキテクチャでは同梱 executable を呼ぶ。利用者には Git と対応ランタイムが必要で、Rust、MSVC、コンパイラ、実行時ダウンロードは不要。生成物の照合と開発手順は [CONTRIBUTING.md](../../CONTRIBUTING.md) を参照する。
+
+| 構成 | 責務 |
+| --- | --- |
+| `plugins/grok/commands/`、`agents/`、`claude-skills/` | Claude Code の入口と専用 helper |
+| `plugins/grok/codex-skills/` | Codex の公開入口。Codex の manifest だけがこのディレクトリを指す。Claude Code は既定の `skills/` も読むうえ、プラグイン skill の `disable-model-invocation` を無視するため、Codex 用入口は既定の `skills/` に置かない。`disable-model-invocation: true` は Codex が自動呼出ししないための指定として残す。例外の `grok-imagine-runtime` は他の工程から画像を生成するためにモデルが呼び出す skill で、この指定を持たず、Claude 専用 helper と同じ名前・契約を Codex の実行契約で記述する |
+| `plugins/grok/scripts/grok-companion.mjs` | CLI 引数、対象とプロンプト、前景実行と結果表示 |
+| `plugins/grok/scripts/lib/grok.mjs` と ACP 関連 | Grok の新規プロセスへの直接接続、権限と結果 |
+| `plugins/grok/scripts/lib/shell-allowlist.mjs` | 読み取り専用実行で許可するシェルコマンドの判定。セキュリティ境界の判定を実行本体から分け、`grok.mjs` は既存の公開名 `classifyShellCommand` を再 export する |
+| `plugins/grok/scripts/lib/language.mjs` | `--language` の BCP 47 言語タグの検証と正規化。Grok 起動前に拒否できるよう、単体テストの対象として companion から分けている |
+| `plugins/grok/scripts/lib/i18n.mjs` と `plugins/grok/scripts/locales/<タグ>.json` | companion が利用者へ直接見せる固定文言（setup の結果・レビューの見出しと対象・診断・ヘルプ、利用者が見るエラー（Git の安全のための未完了理由、レビュー結果の検証、ACP・Windows agent の起動と通信の失敗、ターン終了の未確認、権限拒否の理由。拒否理由は Grok へ返らず利用者表示と `permissionDenials` だけに使う）、`--json` の `parseError` など人が読む欄）の 9 言語辞書と表示言語の判定。コードは `t(キー)` で参照し、辞書に無いキーは英語、英語にも無ければキーそのものを返す。`--language`（Grok の応答言語）とは独立。訳す境界は「利用者へ表示される固定の文言は訳す。OS・Git・Grok から受け取った詳細（例外 message、stderr の転記、`JSON.parse` の message）は `{detail}` などのプレースホルダーでそのまま埋め込む。AI へ送るプロンプト・skills・スキーマ（レビューの `TARGET_LABEL` を含む英語の対象ラベル）と、利用者へ届かない内部の状態確認用の文言は訳さない」。機械可読な判別は `classification`・`rpcCode`・`status`・`code` で行い、人が読む欄は表示言語で変わる |
+| `plugins/grok/native/` | Windows の `supervisor`、`identity`、`git-snapshot` を実装する Rust helper とテスト用 shim |
+| `plugins/grok/bin/win32-{ia32,x64,arm64}/grok-windows-helper.exe` | Rust 1.97.1 で生成し Git 管理する Windows 配布バイナリ。ビルド用 `native/target/` は配布しない |
+| `plugins/grok/prompts/`、`plugins/grok/schemas/` | レビュープロンプトと構造化結果の契約 |
+| `tests/` | fake Grok によるランタイムとホスト入口の検証 |
+
+Windows 配布生成はツールチェーンと Rust flags を固定し、CI で同梱 exe と再生成物の SHA-256 一致を確認する。利用者環境でビルドしない配布方式でも、ソースから同一バイナリを再現できるようにするための境界である。固定版と再生成手順は [CONTRIBUTING.md](../../CONTRIBUTING.md) を参照する。
