@@ -215,6 +215,91 @@ function isSafeTestPath(target, cwd) {
 }
 
 /**
+ * セグメント分割より前に、コマンド行の全体へかける検査。拒否の理由を返し、通れば null。
+ * 置換の中身は先頭トークンの判定が届かないので、分割前に弾く。
+ */
+function rejectUnsafeText(text: string): string | null {
+  if (WRITE_SIDE_EFFECT_PATTERN.test(text)) return t("err.perm_writes_file");
+  if (COMMAND_SUBSTITUTION_PATTERN.test(text)) return t("err.perm_command_substitution");
+  // PowerShell は Unicode の引用符（‘ ’ ‚ ‛ “ ” „）も ASCII の引用符と同じ文字列境界に使う。
+  // ASCII で開いてスマート引用符で閉じると、tokenizer が引用内とみなした括弧式が
+  // PowerShell では引用外として評価されるため、これらの文字は位置を問わず拒否する。
+  if (UNICODE_QUOTE_PATTERN.test(text)) return t("err.perm_unicode_quotes");
+  if (UNSAFE_CONTROL_CHARACTER_PATTERN.test(text)) return t("err.perm_control_chars");
+  if (UNSAFE_SHELL_SYNTAX_PATTERN.test(text)) return t("err.perm_shell_syntax");
+  return null;
+}
+
+/** 読み取り専用 git の 1 セグメントを検査する。拒否の理由を返し、通れば null。 */
+function rejectGitSegment(tokens: string[]): string | null {
+  if (!READ_ONLY_GIT_GLOBAL_ARGS.every((arg, index) => tokens[index + 1] === arg)) {
+    return t("err.perm_git_global_options");
+  }
+  const subIndex = READ_ONLY_GIT_GLOBAL_ARGS.length + 1;
+  const sub = tokens[subIndex] ?? "";
+  if (!READ_ONLY_GIT_SUBCOMMANDS.has(sub)) {
+    return t("err.perm_git_not_read_only", { sub: sub || t("err.perm_no_subcommand") });
+  }
+  const args = tokens.slice(subIndex + 1);
+  const separator = args.indexOf("--");
+  const options = separator < 0 ? args : args.slice(0, separator);
+  // Git は作業ツリー照合中に clean/process filter を起動し得る。
+  // インデックス上のデータに限定できない呼び出しは許可しない。
+  if (sub === "status" || sub === "blame") {
+    return t("err.perm_git_unrestricted", { sub });
+  }
+  if (sub === "diff" && ((!["--cached", "--staged"].includes(args[2]) && !isSafeFixedObjectDiff(args)) || options.includes("--no-index"))) {
+    return t("err.perm_git_diff_range");
+  }
+  if (sub === "grep" && (args[0] !== "--cached" || options.includes("--no-index"))) {
+    return t("err.perm_git_grep_cached");
+  }
+  if (sub === "ls-files" && options.some((arg) => arg === "--modified" || arg === "-m")) {
+    return t("err.perm_git_ls_files_modified");
+  }
+  if (["diff", "show", "log", "whatchanged"].includes(sub) &&
+      !(args.slice(0, 2).includes("--no-ext-diff") && args.slice(0, 2).includes("--no-textconv"))) {
+    // -S 等の値に消費された同名トークンを、安全オプションとして数えない。
+    return t("err.perm_git_no_textconv");
+  }
+  if (options.some((arg) => !isSafeGitOption(arg, sub))) {
+    return t("err.perm_git_option");
+  }
+  return null;
+}
+
+/** 許可リストにある git 以外のコマンドの 1 セグメントを、引数まで見て検査する。 */
+function rejectAllowlistedSegment(head: string, tokens: string[]): string | null {
+  if (!READ_ONLY_COMMANDS.has(head)) return t("err.perm_not_allowlisted", { head });
+  if (head === "sed" && !isSafeSedPrint(tokens)) return t("err.perm_sed_script");
+  if (head === "rg" && tokens.slice(1).some((token) => /^--(?:pre(?:-glob)?|hostname-bin)(?:=|$)/.test(token))) {
+    return t("err.perm_rg_external");
+  }
+  if (head === "find" && tokens.slice(1).some((token) => UNSAFE_FIND_ARGUMENTS.has(token))) {
+    return t("err.perm_command_misuse", { head });
+  }
+  return null;
+}
+
+/** `&&` `||` `;` `|` で分けた 1 セグメントを検査する。拒否の理由を返し、通れば null。 */
+function rejectSegment(segment: string, cwd: string | null): string | null {
+  const tokens = tokenizeCommand(segment);
+  if (!tokens) return t("err.perm_shell_quoting");
+  // 環境変数で Git や検索ツールの実行内容を変えられるため、前置きは許可しない。
+  if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[0] ?? "")) return t("err.perm_sets_env");
+  // パス付き実行ファイルは任意の同名バイナリへ差し替えられる。
+  if (/[\\/]/.test(tokens[0] ?? "") || /^[A-Za-z]:/.test(tokens[0] ?? "")) return t("err.perm_executable_path");
+  const head = (tokens[0] ?? "").replace(/\.(exe|cmd|bat)$/i, "").toLowerCase();
+  if (!head) return t("err.perm_parse_failed", { segment });
+  if (tokens[0].toLowerCase() === "test-path") {
+    const confined = tokens.length === 3 && tokens[1].toLowerCase() === "-literalpath" && isSafeTestPath(tokens[2], cwd);
+    return confined ? null : t("err.perm_test_path");
+  }
+  if (tokens.slice(1).some((token) => OUTSIDE_PATH_PATTERN.test(` ${token}`))) return t("err.perm_path_escape");
+  return head === "git" ? rejectGitSegment(tokens) : rejectAllowlistedSegment(head, tokens);
+}
+
+/**
  * シェルコマンドが読み取り専用かどうかを判定する。
  *
  * `&&` `||` `;` `|` で区切った各セグメントの先頭コマンドを見て、すべてが
@@ -226,111 +311,16 @@ export function classifyShellCommand(command: string, cwd: string | null = null)
   if (!text) {
     return { allowed: false, reason: t("err.perm_empty_command") };
   }
-
-  if (WRITE_SIDE_EFFECT_PATTERN.test(text)) {
-    return { allowed: false, reason: t("err.perm_writes_file") };
+  const textReason = rejectUnsafeText(text);
+  if (textReason !== null) {
+    return { allowed: false, reason: textReason };
   }
-
-  // 置換の中身は先頭トークンの判定が届かないので、セグメント分割より前に弾く。
-  if (COMMAND_SUBSTITUTION_PATTERN.test(text)) {
-    return { allowed: false, reason: t("err.perm_command_substitution") };
-  }
-
-  // PowerShell は Unicode の引用符（‘ ’ ‚ ‛ “ ” „）も ASCII の引用符と同じ文字列境界に使う。
-  // ASCII で開いてスマート引用符で閉じると、下の tokenizer が引用内とみなした括弧式が
-  // PowerShell では引用外として評価されるため、これらの文字は位置を問わず拒否する。
-  if (UNICODE_QUOTE_PATTERN.test(text)) {
-    return { allowed: false, reason: t("err.perm_unicode_quotes") };
-  }
-  if (UNSAFE_CONTROL_CHARACTER_PATTERN.test(text)) {
-    return { allowed: false, reason: t("err.perm_control_chars") };
-  }
-
-  if (UNSAFE_SHELL_SYNTAX_PATTERN.test(text)) {
-    return { allowed: false, reason: t("err.perm_shell_syntax") };
-  }
-
   const segments = text.split(/\|\||&&|[;|]/).map((segment) => segment.trim()).filter(Boolean);
   for (const segment of segments) {
-    const tokens = tokenizeCommand(segment);
-    if (!tokens) {
-      return { allowed: false, reason: t("err.perm_shell_quoting") };
-    }
-    // 環境変数で Git や検索ツールの実行内容を変えられるため、前置きは許可しない。
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[0] ?? "")) {
-      return { allowed: false, reason: t("err.perm_sets_env") };
-    }
-    // パス付き実行ファイルは任意の同名バイナリへ差し替えられる。
-    if (/[\\/]/.test(tokens[0] ?? "") || /^[A-Za-z]:/.test(tokens[0] ?? "")) {
-      return { allowed: false, reason: t("err.perm_executable_path") };
-    }
-    const head = (tokens[0] ?? "").replace(/\.(exe|cmd|bat)$/i, "").toLowerCase();
-    if (!head) {
-      return { allowed: false, reason: t("err.perm_parse_failed", { segment }) };
-    }
-    if (tokens[0].toLowerCase() === "test-path") {
-      if (tokens.length !== 3 || tokens[1].toLowerCase() !== "-literalpath" ||
-          !isSafeTestPath(tokens[2], cwd)) {
-        return { allowed: false, reason: t("err.perm_test_path") };
-      }
-      continue;
-    }
-    if (tokens.slice(1).some((token) => OUTSIDE_PATH_PATTERN.test(` ${token}`))) {
-      return { allowed: false, reason: t("err.perm_path_escape") };
-    }
-
-    if (head === "git") {
-      if (!READ_ONLY_GIT_GLOBAL_ARGS.every((arg, index) => tokens[index + 1] === arg)) {
-        return { allowed: false, reason: t("err.perm_git_global_options") };
-      }
-      const subIndex = READ_ONLY_GIT_GLOBAL_ARGS.length + 1;
-      const sub = tokens[subIndex] ?? "";
-      if (!READ_ONLY_GIT_SUBCOMMANDS.has(sub)) {
-        return { allowed: false, reason: t("err.perm_git_not_read_only", { sub: sub || t("err.perm_no_subcommand") }) };
-      }
-      const args = tokens.slice(subIndex + 1);
-      const separator = args.indexOf("--");
-      const options = separator < 0 ? args : args.slice(0, separator);
-      // Git は作業ツリー照合中に clean/process filter を起動し得る。
-      // インデックス上のデータに限定できない呼び出しは許可しない。
-      if (sub === "status" || sub === "blame") {
-        return { allowed: false, reason: t("err.perm_git_unrestricted", { sub }) };
-      }
-      if (sub === "diff" && ((!["--cached", "--staged"].includes(args[2]) && !isSafeFixedObjectDiff(args)) || options.includes("--no-index"))) {
-        return { allowed: false, reason: t("err.perm_git_diff_range") };
-      }
-      if (sub === "grep" && (args[0] !== "--cached" || options.includes("--no-index"))) {
-        return { allowed: false, reason: t("err.perm_git_grep_cached") };
-      }
-      if (sub === "ls-files" && options.some((arg) => arg === "--modified" || arg === "-m")) {
-        return { allowed: false, reason: t("err.perm_git_ls_files_modified") };
-      }
-      if (["diff", "show", "log", "whatchanged"].includes(sub) &&
-          !(args.slice(0, 2).includes("--no-ext-diff") && args.slice(0, 2).includes("--no-textconv"))) {
-        // -S 等の値に消費された同名トークンを、安全オプションとして数えない。
-        return { allowed: false, reason: t("err.perm_git_no_textconv") };
-      }
-      if (options.some((arg) => !isSafeGitOption(arg, sub))) {
-        return { allowed: false, reason: t("err.perm_git_option") };
-      }
-      continue;
-    }
-
-    if (!READ_ONLY_COMMANDS.has(head)) {
-      return { allowed: false, reason: t("err.perm_not_allowlisted", { head }) };
-    }
-
-    if (head === "sed" && !isSafeSedPrint(tokens)) {
-      return { allowed: false, reason: t("err.perm_sed_script") };
-    }
-    if (head === "rg" && tokens.slice(1).some((token) => /^--(?:pre(?:-glob)?|hostname-bin)(?:=|$)/.test(token))) {
-      return { allowed: false, reason: t("err.perm_rg_external") };
-    }
-
-    if (head === "find" && tokens.slice(1).some((token) => UNSAFE_FIND_ARGUMENTS.has(token))) {
-      return { allowed: false, reason: t("err.perm_command_misuse", { head }) };
+    const reason = rejectSegment(segment, cwd);
+    if (reason !== null) {
+      return { allowed: false, reason };
     }
   }
-
   return { allowed: true, reason: null };
 }

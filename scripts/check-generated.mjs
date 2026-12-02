@@ -22,6 +22,22 @@ export function compareGeneratedFiles(repositoryRoot, outputRoot, emittedFiles) 
     }
     return differences;
 }
+/** `tsc --listEmittedFiles` の出力から、生成された各ファイルの絶対パスを取り出す。 */
+export function parseEmittedFiles(output) {
+    return output.split(/\r?\n/).filter(line => line.startsWith("TSFILE: ")).map(line => line.slice(8));
+}
+/** 対応する .mts が無いのに残っている .mjs（削除漏れの生成物）を、リポジトリルートからの相対パスで返す。 */
+export function findOrphanedGeneratedFiles(repositoryRoot, directories) {
+    const orphans = [];
+    for (const directory of directories) {
+        const absolute = path.join(repositoryRoot, directory);
+        for (const file of fs.readdirSync(absolute, { recursive: true, encoding: "utf8" })) {
+            if (file.endsWith(".mjs") && !fs.existsSync(path.join(absolute, file.slice(0, -4) + ".mts")))
+                orphans.push(path.join(directory, file));
+        }
+    }
+    return orphans;
+}
 function main() {
     const outputRoot = path.join(root, "plugins/grok/.generated/check");
     const require = createRequire(import.meta.url);
@@ -33,17 +49,10 @@ function main() {
         throw result.error;
     if (result.status !== 0)
         throw new Error(result.stdout + result.stderr || `TypeScript exited with ${result.status ?? result.signal}`);
-    const emittedFiles = result.stdout.split(/\r?\n/).filter(line => line.startsWith("TSFILE: ")).map(line => line.slice(8));
+    const emittedFiles = parseEmittedFiles(result.stdout);
     if (!emittedFiles.length)
         throw new Error("TypeScript emitted no files.");
-    const differences = compareGeneratedFiles(root, outputRoot, emittedFiles);
-    for (const directory of sourceDirectories) {
-        const absolute = path.join(root, directory);
-        for (const file of fs.readdirSync(absolute, { recursive: true, encoding: "utf8" })) {
-            if (file.endsWith(".mjs") && !fs.existsSync(path.join(absolute, file.slice(0, -4) + ".mts")))
-                differences.push(path.join(directory, file));
-        }
-    }
+    const differences = [...compareGeneratedFiles(root, outputRoot, emittedFiles), ...findOrphanedGeneratedFiles(root, sourceDirectories)];
     if (differences.length)
         throw new Error(`Generated JavaScript is out of sync. Run pnpm build and include the generated files:\n${differences.join("\n")}`);
     console.log(`All ${emittedFiles.length} generated JavaScript files match TypeScript.`);

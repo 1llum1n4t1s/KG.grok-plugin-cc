@@ -4,26 +4,15 @@ import path from "node:path";
 import { t } from "./i18n.mjs";
 import { formatCommandFailure, runCommand } from "./process.mjs";
 import { windowsHelperPath } from "./windows-helper.mjs";
+import { READ_ONLY_GIT_GLOBAL_ARGS, buildReadOnlyGitArgs, buildReplacementPatch, displayPath, escapeFormatControls, findBranchComparisonProblem, isSafeSnapshotPathList, parseAttributeRecords, parseHeadRecords, parseIndexRecords, parseSnapshotConfig, readOnlyGitViolation, toGitCleanForm } from "./git-parse.mjs";
+export { READ_ONLY_GIT_GLOBAL_ARGS };
 const DEFAULT_INLINE_DIFF_MAX_FILES = 2;
 const DEFAULT_INLINE_DIFF_MAX_BYTES = 256 * 1024;
 const MAX_REPO_LISTING_ENTRIES = 2000;
 const MAX_FINGERPRINT_TOTAL_BYTES = 8 * 1024 * 1024;
 function validateSnapshotPaths(relativePaths) {
-    const incomplete = () => incompleteSnapshot("err.snapshot_unreadable");
-    if (!Array.isArray(relativePaths) || relativePaths.length > MAX_REPO_LISTING_ENTRIES)
-        throw incomplete();
-    const names = new Set();
-    for (const name of relativePaths) {
-        if (typeof name !== "string" || !name || name.length > 30000 || /[\\:\x00-\x1f\x7f]/.test(name))
-            throw incomplete();
-        if (name.split("/").some((part) => !part || part === "." || part === ".." ||
-            /[. ]$/.test(part) || /^\.git$/i.test(part) || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part)))
-            throw incomplete();
-        const key = name.toLowerCase();
-        if (names.has(key))
-            throw incomplete();
-        names.add(key);
-    }
+    if (!isSafeSnapshotPathList(relativePaths, MAX_REPO_LISTING_ENTRIES))
+        throw incompleteSnapshot("err.snapshot_unreadable");
 }
 export function readWindowsWorkingTreeFiles(repoRoot, relativePaths, options = {}) {
     validateSnapshotPaths(relativePaths);
@@ -67,34 +56,14 @@ export function readWindowsWorkingTreeFiles(repoRoot, relativePaths, options = {
 // `git ls-files` の出力がそれを超えて ENOBUFS で監査ごと落ちる。
 // 一覧は表示前に MAX_REPO_LISTING_ENTRIES で切るので、取得側は広めに取る。
 const MAX_FILE_LISTING_BYTES = 64 * 1024 * 1024;
-// 子 Git にも継承される -c と環境フラグで、設定由来の外部実行を抑える。
-// --submodule=diff の子 diff は表示フラグを継承しないため、別途扱う必要がある。
-export const READ_ONLY_GIT_GLOBAL_ARGS = Object.freeze([
-    "--no-pager", "--no-optional-locks", "--no-lazy-fetch",
-    "-c", "core.fsmonitor=false", "-c", "log.showSignature=false",
-    "-c", "format.pretty=medium", "-c", "log.diffMerges=off", "-c", "diff.submodule=short"
-]);
 function readOnlyGitArgs(args, options = {}) {
-    const [command, ...rest] = args;
-    // status と作業ツリー比較は --no-textconv でも clean/process filter を実行する。
-    // 設定の事前検査は TOCTOU を防げないため、危険な呼出し自体を開始しない。
-    if (command === "status" || (command === "diff" &&
-        !rest.includes("--cached") && !rest.some((arg) => /^[a-f0-9]{40,64}\.\.[a-f0-9]{40,64}$/.test(arg)))) {
+    const violation = readOnlyGitViolation(args);
+    if (violation === "worktree_filters")
         throw new Error(t("err.review_incomplete", { reason: t("err.review_worktree_filters") }));
-    }
-    if (rest.includes("--submodule=diff")) {
+    if (violation === "submodule_diff")
         throw new Error(t("err.review_incomplete", { reason: t("err.review_submodule_diff") }));
-    }
-    // object 間 / cached の比較は oid_valid な内容を読む。Git の
-    // reuse_worktree_file(..., want_file=0) は would_convert_to_git 時に再利用を拒否する。
-    // want_file=1 側へ進ませないため、外部 diff と textconv は常に無効にする。
-    const diffFlags = ["diff", "show", "log", "whatchanged"].includes(command)
-        ? ["--no-ext-diff", "--no-textconv"] : [];
-    // 表示用の diff / --stat だけ引用を外す。-z の機械処理は生のバイト列のままにする。
-    // core.quotePath=false でも C0 制御文字は Git が引用したまま残る。
-    // 双方向制御などの書式文字は引用されないため、受け取ったあとで逃がす。
-    const quoting = options.quotePaths === false ? ["-c", "core.quotePath=false"] : [];
-    return [...READ_ONLY_GIT_GLOBAL_ARGS, ...quoting, command, ...diffFlags, ...rest];
+    // 双方向制御などの書式文字は引用されないため、受け取ったあとで逃がす（git()）。
+    return buildReadOnlyGitArgs(args, options.quotePaths);
 }
 // Git is directly executable on Windows. Repository-derived arguments must never pass through a shell.
 function git(cwd, args, options = {}) {
@@ -110,13 +79,6 @@ function git(cwd, args, options = {}) {
         result.stdout = escapeFormatControls(result.stdout);
     }
     return result;
-}
-/** 双方向制御やゼロ幅の書式文字を見える形にする。通常の非 ASCII 文字はそのまま残す。 */
-function escapeFormatControls(text) {
-    return text.replace(/[\u061C\u200B-\u200F\u202A-\u202E\u2066-\u2069\u2028\u2029\uFEFF]/g, (char) => {
-        const code = char.codePointAt(0) ?? 0;
-        return `\\u${code.toString(16).padStart(4, "0")}`;
-    });
 }
 function gitChecked(cwd, args, options = {}) {
     const result = git(cwd, args, options);
@@ -182,14 +144,6 @@ function assertReadOnlyGitSupport(cwd, options = {}) {
 function splitNulPaths(output) {
     return String(output ?? "").split("\0").filter(Boolean);
 }
-/**
- * 表示用の一覧で使うパス表記。-z は改行・タブ等の引用も外すため、改行入りの名前で
- * 節見出し（`## ...`）を偽装できてしまう。制御文字を含む名前だけ JSON 文字列として
- * 再エスケープする（replacementPatch のヘッダーと同じ考え方）。件数と changedFiles は生の名前のまま扱う。
- */
-function displayPath(name) {
-    return /[\x00-\x1f\x7f]/.test(name) ? JSON.stringify(name) : name;
-}
 function listUniqueFiles(...groups) {
     return [...new Set(groups.flat().filter(Boolean))].sort();
 }
@@ -238,19 +192,11 @@ function assertCompleteBranchComparison(cwd, comparison) {
     const result = gitChecked(cwd, ["diff", "--raw", "--no-renames", "-z", comparison.commitRange], {
         maxBuffer: MAX_FILE_LISTING_BYTES
     });
-    const records = result.stdout.split("\0");
-    for (let index = 0; index < records.length; index += 2) {
-        const record = records[index];
-        if (!record)
-            continue;
-        const match = /^:(\d{6}) (\d{6}) [a-f0-9]+ [a-f0-9]+ [A-Z][0-9]*$/.exec(record);
-        if (!match || records[index + 1] === undefined || !records[index + 1]) {
-            throw new Error(t("err.review_incomplete", { reason: t("err.review_branch_modes") }));
-        }
-        if (match[1] === "160000" || match[2] === "160000") {
-            throw new Error(t("err.review_incomplete", { reason: t("err.review_branch_submodule") }));
-        }
-    }
+    const problem = findBranchComparisonProblem(result.stdout);
+    if (problem === "modes")
+        throw new Error(t("err.review_incomplete", { reason: t("err.review_branch_modes") }));
+    if (problem === "submodule")
+        throw new Error(t("err.review_incomplete", { reason: t("err.review_branch_submodule") }));
 }
 export function ensureGitRepository(cwd, options = {}) {
     const result = git(cwd, ["rev-parse", "--show-toplevel"], options);
@@ -320,39 +266,21 @@ function workingTreeMetadata(repoRoot, options = {}) {
     const config = git(repoRoot, ["config", "--null", "--get-regexp", "^core\\.(autocrlf|eol|filemode|symlinks|ignorestat)$"], listing);
     if (config.status !== 0 && !(config.status === 1 && !config.stdout && !config.stderr))
         throw incompleteSnapshot("err.snapshot_config_lookup");
-    let fileModeDisabled = false;
-    let autoCrlf = false;
-    for (const record of nulRecords(config.stdout)) {
-        const [key, value, extra] = record.split("\n");
-        if (extra !== undefined || value === undefined || !["core.autocrlf", "core.eol", "core.filemode", "core.symlinks", "core.ignorestat"].includes(key))
-            throw incompleteSnapshot("err.snapshot_config_invalid");
-        if ((key === "core.autocrlf" && !["false", "true", "input"].includes(value)) ||
-            (key === "core.eol" && value !== "lf") ||
-            (["core.filemode", "core.ignorestat"].includes(key) && value !== "false"))
-            throw incompleteSnapshot("err.snapshot_config_unsupported");
-        if (key === "core.filemode" && value === "false")
-            fileModeDisabled = true;
-        if (key === "core.autocrlf")
-            autoCrlf = value !== "false";
-    }
+    const configRecords = nulRecords(config.stdout);
+    const parsedConfig = parseSnapshotConfig(configRecords);
+    if (!parsedConfig.ok)
+        throw incompleteSnapshot(parsedConfig.reason === "config_invalid" ? "err.snapshot_config_invalid" : "err.snapshot_config_unsupported");
+    const { fileModeDisabled, autoCrlf } = parsedConfig;
     if (!fileModeDisabled)
         throw incompleteSnapshot("err.snapshot_filemode");
-    const index = new Map();
-    for (const record of nulRecords(indexText)) {
-        const match = /^H (100644|100755) ([a-f0-9]{40}|[a-f0-9]{64}) 0\t(.+)$/.exec(record);
-        if (!match || /^0+$/.test(match[2]))
-            throw incompleteSnapshot("err.snapshot_index_entry");
-        if (index.has(match[3]))
-            throw incompleteSnapshot("err.snapshot_index_duplicate");
-        index.set(match[3], { mode: match[1], oid: match[2] });
-    }
-    const headFiles = new Map();
-    for (const record of nulRecords(headText)) {
-        const match = /^(100644|100755) blob ([a-f0-9]{40}|[a-f0-9]{64})\t(.+)$/.exec(record);
-        if (!match || headFiles.has(match[3]))
-            throw incompleteSnapshot("err.snapshot_head_entry");
-        headFiles.set(match[3], { mode: match[1], oid: match[2] });
-    }
+    const parsedIndex = parseIndexRecords(nulRecords(indexText));
+    if (!parsedIndex.ok)
+        throw incompleteSnapshot(parsedIndex.reason === "index_entry" ? "err.snapshot_index_entry" : "err.snapshot_index_duplicate");
+    const { index } = parsedIndex;
+    const parsedHead = parseHeadRecords(nulRecords(headText));
+    if (!parsedHead.ok)
+        throw incompleteSnapshot("err.snapshot_head_entry");
+    const { headFiles } = parsedHead;
     const untracked = nulRecords(untrackedText);
     const paths = listUniqueFiles([...index.keys()], untracked);
     validateSnapshotPaths(listUniqueFiles([...headFiles.keys()], paths));
@@ -362,16 +290,10 @@ function workingTreeMetadata(repoRoot, options = {}) {
         ...listing, input: paths.length ? `${paths.join("\0")}\0` : ""
     }).stdout;
     const attributeRecords = nulRecords(attributes);
-    const rawPaths = new Set();
-    if (attributeRecords.length % 3 !== 0)
-        throw incompleteSnapshot("err.snapshot_attributes_invalid");
-    for (let offset = 0; offset < attributeRecords.length; offset += 3) {
-        if (["text", "crlf"].includes(attributeRecords[offset + 1]) && attributeRecords[offset + 2] === "unset")
-            rawPaths.add(attributeRecords[offset]);
-        if (["filter", "diff", "text", "eol", "crlf", "ident", "working-tree-encoding"].includes(attributeRecords[offset + 1]) &&
-            !["unspecified", "unset"].includes(attributeRecords[offset + 2]))
-            throw incompleteSnapshot("err.snapshot_attributes_unsupported");
-    }
+    const parsedAttributes = parseAttributeRecords(attributeRecords);
+    if (!parsedAttributes.ok)
+        throw incompleteSnapshot(parsedAttributes.reason === "attributes_invalid" ? "err.snapshot_attributes_invalid" : "err.snapshot_attributes_unsupported");
+    const { rawPaths } = parsedAttributes;
     return { head: head.stdout.trim(), objectFormat, index, headFiles, untracked, paths, autoCrlf, rawPaths,
         indexIdentity: JSON.stringify([head.stdout, objectFormat, indexText, headText, config.stdout, attributes]),
         identity: JSON.stringify([head.stdout, objectFormat, indexText, headText, untrackedText, config.stdout, attributes]) };
@@ -392,56 +314,20 @@ function immutableBlob(repoRoot, oid, objectFormat, cache, options = {}) {
     return content;
 }
 function cleanOrdinaryAutoCrlf(bytes, indexedBytes) {
-    // Git v2.55.0 convert.c: convert_attrs の AUTO、crlf_to_git、has_crlf_in_index。
-    // UTF-8 の通常テキストだけを扱う。この範囲は gather_stats の nonprintable=0 なので
-    // convert_is_binary=false と証明できる。混在改行・bare CR・index CRLF は未対応にする。
-    const ordinaryText = (content) => {
-        const text = content.toString("utf8");
-        if (!Buffer.from(text, "utf8").equals(content) || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text))
-            throw incompleteSnapshot("err.snapshot_binary_conversion");
-        return text;
-    };
-    const indexedText = ordinaryText(indexedBytes);
-    if (indexedText.includes("\r"))
+    const cleaned = toGitCleanForm(bytes, indexedBytes);
+    if (cleaned.ok)
+        return cleaned.bytes;
+    if (cleaned.reason === "binary_conversion")
+        throw incompleteSnapshot("err.snapshot_binary_conversion");
+    if (cleaned.reason === "crlf_index")
         throw incompleteSnapshot("err.snapshot_crlf_index");
-    const text = ordinaryText(bytes);
-    const withoutPairs = text.replace(/\r\n/g, "");
-    if (withoutPairs.includes("\r") || (text.includes("\r\n") && withoutPairs.includes("\n")))
-        throw incompleteSnapshot("err.snapshot_mixed_eol");
-    return text.includes("\r\n") ? Buffer.from(text.replace(/\r\n/g, "\n"), "utf8") : bytes;
+    throw incompleteSnapshot("err.snapshot_mixed_eol");
 }
 function replacementPatch(name, before, after, oldMode = "100644", newMode = "100644") {
-    if (before !== null && after !== null && before.equals(after) && oldMode === newMode)
-        return "";
-    for (const bytes of [before, after]) {
-        if (bytes && (bytes.includes(0) || !Buffer.from(bytes.toString("utf8"), "utf8").equals(bytes)))
-            throw incompleteSnapshot("err.snapshot_changed_binary");
-    }
-    const a = JSON.stringify(`a/${name}`);
-    const b = JSON.stringify(`b/${name}`);
-    const lines = [`diff --git ${a} ${b}`];
-    if (before === null)
-        lines.push(`new file mode ${newMode}`);
-    else if (after === null)
-        lines.push(`deleted file mode ${oldMode}`);
-    else if (oldMode !== newMode)
-        lines.push(`old mode ${oldMode}`, `new mode ${newMode}`);
-    if (before !== null && after !== null && before.equals(after))
-        return `${lines.join("\n")}\n`;
-    lines.push(`--- ${before === null ? "/dev/null" : a}`, `+++ ${after === null ? "/dev/null" : b}`);
-    const contentLines = (bytes) => !bytes?.length ? [] : bytes.toString("utf8").replace(/\n$/, "").split("\n");
-    const oldLines = contentLines(before);
-    const newLines = contentLines(after);
-    if (!oldLines.length && !newLines.length)
-        return `${lines.slice(0, -2).join("\n")}\n`;
-    lines.push(`@@ -${oldLines.length ? 1 : 0},${oldLines.length} +${newLines.length ? 1 : 0},${newLines.length} @@`);
-    for (const [prefix, contents, bytes] of [["-", oldLines, before], ["+", newLines, after]]) {
-        for (const line of contents)
-            lines.push(`${prefix}${line}`);
-        if (contents.length && bytes.at(-1) !== 10)
-            lines.push("\\ No newline at end of file");
-    }
-    return `${lines.join("\n")}\n`;
+    const patch = buildReplacementPatch(name, before, after, oldMode, newMode);
+    if (patch === null)
+        throw incompleteSnapshot("err.snapshot_changed_binary");
+    return patch;
 }
 export function collectWorkingTreeSnapshot(cwd, options = {}) {
     const checkDeadline = () => { if (options.deadline !== undefined)

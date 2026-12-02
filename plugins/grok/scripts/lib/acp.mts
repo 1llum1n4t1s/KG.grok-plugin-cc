@@ -1,14 +1,12 @@
-import type { AcpMethod, AcpRequestParams, AcpResponse, AcpNotification, AcpNotificationHandler, ClientInfo, ClientCapabilities, AcpClientOptions, InitializeResponse, RequestPermissionParams, RequestPermissionResponse } from "./acp-protocol.js";
+import type { AcpMethod, AcpRequestParams, AcpResponse, AcpNotification, AcpNotificationHandler, ClientInfo, ClientCapabilities, AcpClientOptions, InitializeResponse } from "./acp-protocol.js";
 import type { ChildProcess } from "node:child_process";
 import type { Readable, Duplex } from "node:stream";
-type ProtocolError = Error & { data?: unknown; rpcCode?: number; rpcResponseReceived?: boolean };
 interface RuntimeAcpOptions extends AcpClientOptions {
   rpcTimeoutMs?: number;
   readOnly?: boolean;
   onStderr?: (chunk: string) => void;
   onWriteDenied?: (reason: string) => void;
 }
-type PermissionHandler = (params: RequestPermissionParams) => RequestPermissionResponse;
 type PendingRequest = { method: string; resolve: (value: unknown) => void; reject: (error: unknown) => void };
 type AgentExit = { code: number | null; signal: NodeJS.Signals | null };
 /**
@@ -27,13 +25,17 @@ type AgentExit = { code: number | null; signal: NodeJS.Signals | null };
  *
  */
 import fs from "node:fs";
-import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import childProcess from "node:child_process";
 import { spawnWindowsAgent } from "./windows-agent.mjs";
 import { JsonlFramer } from "./jsonl.mjs";
 import { t } from "./i18n.mjs";
+import { answerAgentRequest, buildJsonRpcError, type PermissionHandler } from "./acp-requests.mjs";
+import { classifyMessage, createProtocolError, settleResponse } from "./acp-messages.mjs";
+import { rejectAfter, waitForExitWithTimeout } from "./timeouts.mjs";
+
+export { containWorkspacePath, createAllowAllPermissionResponder, createReadOnlyPermissionResponder } from "./acp-requests.mjs";
 
 const PLUGIN_MANIFEST_URL = new URL("../../.codex-plugin/plugin.json", import.meta.url);
 const PLUGIN_MANIFEST = JSON.parse(fs.readFileSync(PLUGIN_MANIFEST_URL, "utf8"));
@@ -76,16 +78,6 @@ function normalizeTransportError(value) {
   }
 }
 
-async function waitForExitWithTimeout(exitPromise, timeoutMs = CLOSE_TIMEOUT_MS) {
-  let timer: ReturnType<typeof setTimeout>;
-  try {
-    return await Promise.race([
-      exitPromise,
-      new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs); })
-    ]);
-  } finally { clearTimeout(timer); }
-}
-
 class HandshakeTimeoutError extends Error {
   constructor(ms) {
     super(t("err.acp_handshake_timeout", { ms }));
@@ -123,104 +115,6 @@ export function quoteIfNeeded(command) {
     return value;
   }
   return `"${value}"`;
-}
-
-function buildJsonRpcError(code, message, data?: unknown) {
-  return data === undefined ? { code, message } : { code, message, data };
-}
-
-function createProtocolError(message, data?: { code?: number; [key: string]: unknown }) {
-  const error = new Error(message) as ProtocolError;
-  error.data = data;
-  if (data?.code !== undefined) {
-    error.rpcCode = data.code;
-  }
-  return error;
-}
-
-/**
- * 権限要求へ「読み取り専用なら許可、それ以外は拒否」で答える既定ハンドラ。
- *
- * ACP の options は [{optionId, name, kind}] の配列で、kind は
- * allow_once / allow_always / reject_once / reject_always のいずれか。
- * レビュー用途では書き込みを通したくないので、既定は allow_once だけを拾い、
- * 該当がなければ reject_once へ落とす。
- */
-export function createReadOnlyPermissionResponder({ allowKinds = ["allow_once"] }: { allowKinds?: string[] } = {}): PermissionHandler {
-  return (params) => {
-    const options = Array.isArray(params?.options) ? params.options : [];
-    const pick = (kinds) => options.find((option) => kinds.includes(option?.kind));
-    const allowed = pick(allowKinds);
-    if (allowed) {
-      return { outcome: { outcome: "selected", optionId: allowed.optionId } };
-    }
-    const rejected = pick(["reject_once", "reject_always"]);
-    if (rejected) {
-      return { outcome: { outcome: "selected", optionId: rejected.optionId } };
-    }
-    return { outcome: { outcome: "cancelled" } };
-  };
-}
-
-/**
- * すべての権限要求を許可する応答器。書き込みを伴う委任ジョブ用。
- */
-export function createAllowAllPermissionResponder() {
-  return createReadOnlyPermissionResponder({
-    allowKinds: ["allow_always", "allow_once"]
-  });
-}
-
-/** Windows の `\\?\` を外す。native realpath の戻りを path.resolve へ渡す前に必要。 */
-function withoutExtendedPrefix(value: string): string {
-  if (value.startsWith("\\\\?\\UNC\\")) return `\\\\${value.slice(8)}`;
-  if (value.startsWith("\\\\?\\")) return value.slice(4);
-  return value;
-}
-
-/**
- * ワークスペース配下に解決できるパスだけを返す。
- * cwd と対象の両方を実パスで比べる。シンボリックリンクの作業ディレクトリ
- * （macOS の /tmp や /var の別名を含む）と、既に解決済みの出力先が同じ実体なら許可する。
- * 語彙上の相対が外に見えても、実体がワークスペース内なら同じ境界である。
- * 実体が外のパス、ワークスペース外へのシンボリックリンク、切れたリンクは null。
- * 未作成の末尾要素も、存在する祖先の実体がワークスペース内なら許可する。
- * native realpath の `\\?\` は比較の前に外す。付けたまま未作成の子を足すと Windows で外に見える。
- */
-export function containWorkspacePath(cwd: string, target: string): string | null {
-  if (typeof target !== "string" || !target || typeof cwd !== "string" || !cwd) return null;
-  const root = path.resolve(cwd);
-  let realRoot: string;
-  try { realRoot = withoutExtendedPrefix(fs.realpathSync.native(root)); }
-  catch { return null; }
-  const resolved = path.resolve(root, target);
-  let existing = resolved;
-  const missing = [];
-  // 未作成の write 先も、存在する最深の祖先までリンク先を確認する。
-  while (true) {
-    try {
-      fs.lstatSync(existing);
-      break;
-    } catch (error) {
-      if (error?.code !== "ENOENT") throw error;
-      const parent = path.dirname(existing);
-      if (parent === existing) return null;
-      missing.unshift(path.basename(existing));
-      existing = parent;
-    }
-  }
-  let realExisting;
-  try {
-    realExisting = withoutExtendedPrefix(fs.realpathSync.native(existing));
-  } catch (error) {
-    // dangling link は新規ファイルと区別して拒否する。
-    if (error?.code === "ENOENT") return null;
-    throw error;
-  }
-  const realTarget = path.resolve(realExisting, ...missing);
-  const realRelative = path.relative(realRoot, realTarget);
-  if (realRelative === ".." || realRelative.startsWith(".." + path.sep) || path.isAbsolute(realRelative)) return null;
-  return realTarget;
 }
 
 class AcpClientBase {
@@ -368,116 +262,56 @@ class AcpClientBase {
       return;
     }
 
-    if (message.id !== undefined && message.method) {
-      this.handleServerRequest(message);
+    switch (classifyMessage(message)) {
+      case "request": this.handleServerRequest(message); return;
+      case "response": this.handleResponse(message); return;
+      case "notification": this.notificationHandler?.(message as AcpNotification); return;
+    }
+  }
+
+  /** 保留中の要求へ応答を渡す。session/prompt の応答には、受信時点の証拠を結び付ける。 */
+  handleResponse(message) {
+    const pending = this.pending.get(message.id);
+    if (!pending) {
       return;
     }
-
-    if (message.id !== undefined) {
-      const pending = this.pending.get(message.id);
-      if (!pending) {
-        return;
+    this.pending.delete(message.id);
+    const settlement = settleResponse(message, pending.method, () => t("err.acp_rpc_failed", { method: pending.method }));
+    if ("error" in settlement) {
+      if (settlement.promptFailure) {
+        const terminal = "confirmed";
+        promptFailureEvidence.set(settlement.error, { client: this, evidence: Object.freeze({ method: pending.method, requestId: message.id, terminal }) });
       }
-      this.pending.delete(message.id);
-
-      if (message.error) {
-        const error = createProtocolError(message.error.message ?? t("err.acp_rpc_failed", { method: pending.method }), message.error);
-        error.rpcResponseReceived = true;
-        if (pending.method === "session/prompt") {
-          const terminal = "confirmed";
-          promptFailureEvidence.set(error, { client: this, evidence: Object.freeze({ method: pending.method, requestId: message.id, terminal }) });
-        }
-        pending.reject(error);
-      } else {
-        const result = message.result ?? {};
-        if (pending.method === "session/prompt" && result && typeof result === "object" && !Array.isArray(result)) {
-          promptSuccessEvidence.set(result, { client: this, evidence: Object.freeze({
-            method: pending.method, requestId: message.id, stopReason: typeof result.stopReason === "string" ? result.stopReason : null
-          }) });
-        }
-        pending.resolve(result);
-      }
+      pending.reject(settlement.error);
       return;
     }
-
-
-
-    if (message.method && this.notificationHandler) {
-      this.notificationHandler(message as AcpNotification);
+    if (settlement.promptStopReason !== undefined) {
+      promptSuccessEvidence.set(settlement.result as object, { client: this, evidence: Object.freeze({
+        method: pending.method, requestId: message.id, stopReason: settlement.promptStopReason
+      }) });
     }
+    pending.resolve(settlement.result);
   }
 
   /**
    * agent → client 方向のリクエストに応答する。
-   *
-   * ACP ではエージェントが権限確認とファイル I/O をクライアントへ問い合わせる。
-   * 応答しないとエージェント側のターンが待ち続けて固まるため、
-   * 未対応メソッドにも必ずエラー応答を返して打ち切る。
+   * 応答しないとエージェント側のターンが待ち続けて固まるため、処理の失敗も -32603 で返す。
    */
   handleServerRequest(message) {
     if (this.closed) return;
-    const respond = (result) => {
-      this.sendMessage({ jsonrpc: "2.0", id: message.id, result });
+    const send = (answer) => {
+      this.sendMessage({ jsonrpc: "2.0", id: message.id, ...answer });
     };
-    const fail = (code, text) => {
-      this.sendMessage({ jsonrpc: "2.0", id: message.id, error: buildJsonRpcError(code, text) });
-    };
-
     try {
-      switch (message.method) {
-        case "session/request_permission": {
-          const handler = this.permissionHandler ?? createReadOnlyPermissionResponder();
-          respond(handler(message.params));
-          return;
-        }
-        case "fs/read_text_file": {
-          const resolved = this.resolveWorkspacePath(message.params?.path);
-          if (!resolved) {
-            fail(-32602, "Path escapes the session workspace.");
-            return;
-          }
-          let content = fs.readFileSync(resolved, "utf8");
-          const line = message.params?.line;
-          const limit = message.params?.limit;
-          if (typeof line === "number" || typeof limit === "number") {
-            const lines = content.split("\n");
-            const start = typeof line === "number" ? Math.max(0, line - 1) : 0;
-            const end = typeof limit === "number" ? start + limit : lines.length;
-            content = lines.slice(start, end).join("\n");
-          }
-          respond({ content });
-          return;
-        }
-        case "fs/write_text_file": {
-          if (this.options.readOnly || this.options.clientCapabilities?.fs?.writeTextFile !== true) {
-            this.writeDeniedHandler?.(t("err.perm_acp_write_denied"));
-            fail(-32601, "Client file writes are not enabled for this session.");
-            return;
-          }
-          const resolved = this.resolveWorkspacePath(message.params?.path);
-          if (!resolved) {
-            fail(-32602, "Path escapes the session workspace.");
-            return;
-          }
-          fs.mkdirSync(path.dirname(resolved), { recursive: true });
-          fs.writeFileSync(resolved, message.params?.content ?? "", "utf8");
-          respond({});
-          return;
-        }
-        default:
-          fail(-32601, `Unsupported agent request: ${message.method}`);
-      }
+      send(answerAgentRequest(message, {
+        cwd: this.cwd,
+        permissionHandler: this.permissionHandler,
+        writeEnabled: !this.options.readOnly && this.options.clientCapabilities?.fs?.writeTextFile === true,
+        onWriteDenied: () => this.writeDeniedHandler?.(t("err.perm_acp_write_denied"))
+      }));
     } catch (error) {
-      fail(-32603, error?.message ?? String(error));
+      send({ error: buildJsonRpcError(-32603, error?.message ?? String(error)) });
     }
-  }
-
-  /**
-   * エージェントから渡されたパスをセッションの作業ディレクトリ内へ閉じ込める。
-   * 判定は containWorkspacePath に一本化する。別名経路も実体で許可し、実体が外なら拒否する。
-   */
-  resolveWorkspacePath(target) {
-    return containWorkspacePath(this.cwd, target);
   }
 
   handleExit(error, failed = error != null) {
@@ -698,7 +532,7 @@ class SpawnedAcpClient extends AcpClientBase {
     if (this.closeStarted) {
       if (this.windowsClosePromise) await this.windowsClosePromise;
       else if (this.#posixClosePromise) await this.#posixClosePromise;
-      else await waitForExitWithTimeout(this.exitPromise);
+      else await waitForExitWithTimeout(this.exitPromise, CLOSE_TIMEOUT_MS);
       return;
     }
 
@@ -785,17 +619,5 @@ export class GrokAcpClient {
 }
 
 function withTimeout(promise, ms) {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new HandshakeTimeoutError(ms)), ms);
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error) => {
-        clearTimeout(timer);
-        reject(error);
-      }
-    );
-  });
+  return rejectAfter(promise, ms, () => new HandshakeTimeoutError(ms));
 }
