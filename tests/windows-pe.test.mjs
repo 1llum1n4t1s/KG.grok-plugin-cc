@@ -52,8 +52,8 @@ describe("findPathLeaks", () => {
     });
     it("detects UTF-8 and UTF-16LE, with either separator", () => {
         for (const text of [location, location.replaceAll("\\", "/")]) {
-            assert.deepEqual(findPathLeaks(pad(Buffer.from(text, "utf8")), [location]), [path.resolve(location)], `utf8 ${text}`);
-            assert.deepEqual(findPathLeaks(pad(Buffer.from(text, "utf16le")), [location]), [path.resolve(location)], `utf16 ${text}`);
+            assert.deepEqual(findPathLeaks(pad(Buffer.from(text, "utf8")), [location]), [path.win32.resolve(location)], `utf8 ${text}`);
+            assert.deepEqual(findPathLeaks(pad(Buffer.from(text, "utf16le")), [location]), [path.win32.resolve(location)], `utf16 ${text}`);
         }
     });
     it("detects mixed-case spellings such as a lowercase drive letter", () => {
@@ -63,7 +63,7 @@ describe("findPathLeaks", () => {
         }
     });
     it("ignores empty locations and reports each location once", () => {
-        assert.deepEqual(findPathLeaks(pad(Buffer.from(location)), ["", location, location]), [path.resolve(location)]);
+        assert.deepEqual(findPathLeaks(pad(Buffer.from(location)), ["", location, location]), [path.win32.resolve(location)]);
     });
 });
 describe("gnullvmCargoEnvironment", () => {
