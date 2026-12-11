@@ -91,7 +91,7 @@ function foldBytes(bytes: Buffer): string {
 export function findPathLeaks(file: string | Buffer, locations: readonly string[]): string[] {
   const haystack = foldBytes(typeof file === "string" ? fs.readFileSync(file) : file);
   const leaks: string[] = [];
-  for (const location of new Set(locations.filter(Boolean).map((item) => path.resolve(item)))) {
+  for (const location of new Set(locations.filter(Boolean).map((item) => path.win32.resolve(item)))) {
     const variants = [location, location.replaceAll("\\", "/")];
     const found = variants.some((variant) => [Buffer.from(variant, "utf8"), Buffer.from(variant, "utf16le")]
       .some((needle) => haystack.includes(foldBytes(needle))));
