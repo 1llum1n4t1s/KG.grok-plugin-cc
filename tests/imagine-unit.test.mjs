@@ -226,11 +226,13 @@ describe("with a workspace and a Grok home", () => {
         });
     });
     describe("resolveImagineOutput", () => {
-        const real = () => fs.realpathSync(cwd);
+        // 実装（containWorkspacePath）と同じ native realpath で比べる。JS 版は Windows の 8.3 短縮名
+        // （CI の RUNNER~1 など）を展開しないため、展開済みの結果と食い違う。
+        const real = (target) => fs.realpathSync.native(target).replace(/^\\\\\?\\/, "");
         it("defaults to the grok-imagine directory", () => {
             const result = resolveImagineOutput(cwd, undefined);
             assert.equal(path.basename(result.directory), "grok-imagine");
-            assert.equal(path.relative(real(), fs.realpathSync(path.dirname(result.directory))), "");
+            assert.equal(path.relative(real(cwd), real(path.dirname(result.directory))), "");
             assert.equal(result.fileName, null);
         });
         it("treats a name without an image extension as a directory", () => {
