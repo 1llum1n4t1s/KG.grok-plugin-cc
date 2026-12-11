@@ -91,7 +91,7 @@ jobs:
                 const changed = file.patch.split('\n').filter(line => /^[+-]/.test(line) && !/^\+\+\+|^---/.test(line));
                 return changed.length > 0 && changed.every(line => /^[+-]\s*(?:FROM\s|image:\s)/i.test(line));
               }
-              const manifest = /(^|\/)(?:Package\.swift|Package\.resolved|vcpkg\.json|vcpkg-configuration\.json|rust-toolchain(?:\.toml)?|Directory\.Build\.(?:props|targets)|package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|bun\.lockb?|Cargo\.toml|Cargo\.lock|Gemfile|Gemfile\.lock|pubspec\.yaml|pubspec\.lock|global\.json|packages\.config|packages(?:\.[A-Za-z0-9_-]+)*\.lock\.json|Directory\.Packages\.props|requirements[^/]*\.txt|setup\.py|setup\.cfg|pyproject\.toml|poetry\.lock|uv\.lock|Pipfile(?:\.lock)?|build\.gradle(?:\.kts)?|settings\.gradle(?:\.kts)?|gradle\.properties|libs\.versions\.toml|gradle-wrapper\.properties|gradle\.lockfile|[^/]+\.lockfile|\.terraform\.lock\.hcl)$/.test(name)
+              const manifest = /(^|\/)(?:Package\.swift|Package\.resolved|vcpkg\.json|vcpkg-configuration\.json|rust-toolchain(?:\.toml)?|Directory\.Build\.(?:props|targets)|package\.json|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|bun\.lockb?|Cargo\.toml|Cargo\.lock|Gemfile|Gemfile\.lock|pubspec\.yaml|pubspec\.lock|global\.json|packages\.config|packages(?:\.[A-Za-z0-9_-]+)*\.lock\.json|Directory\.Packages\.props|requirements[^/]*\.txt|setup\.py|setup\.cfg|pyproject\.toml|poetry\.lock|uv\.lock|Pipfile(?:\.lock)?|build\.gradle(?:\.kts)?|settings\.gradle(?:\.kts)?|gradle\.properties|libs\.versions\.toml|gradle-wrapper\.properties|gradle\.lockfile|[^/]+\.lockfile|\.terraform\.lock\.hcl)$/.test(name)
                 || /\.(?:csproj|fsproj|vbproj|tf)$/.test(name);
               if (manifest) return true;
               // 既存submoduleのcommit差分だけを許可し、URL変更や通常コードは許可しない。
@@ -117,8 +117,6 @@ jobs:
               ? Object.fromEntries(Object.keys(item).sort().map(name => [name, item[name]])) : item);
             const protectedSection = manifest => canonicalJson({
               overrides: manifest.overrides, resolutions: manifest.resolutions, patchedDependencies: manifest.patchedDependencies,
-              pnpmOverrides: manifest.pnpm?.overrides, pnpmPatchedDependencies: manifest.pnpm?.patchedDependencies,
-              pnpmPackageExtensions: manifest.pnpm?.packageExtensions,
             });
             async function changesProtectedDependencies(file, baseSha, sha) {
               if (/(^|\/)patches\//.test(file.filename)) return true;

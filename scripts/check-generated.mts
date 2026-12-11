@@ -53,7 +53,7 @@ function main(): void {
   const emittedFiles = parseEmittedFiles(result.stdout);
   if (!emittedFiles.length) throw new Error("TypeScript emitted no files.");
   const differences = [...compareGeneratedFiles(root, outputRoot, emittedFiles), ...findOrphanedGeneratedFiles(root, sourceDirectories)];
-  if (differences.length) throw new Error(`Generated JavaScript is out of sync. Run pnpm build and include the generated files:\n${differences.join("\n")}`);
+  if (differences.length) throw new Error(`Generated JavaScript is out of sync. Run bun run build and include the generated files:\n${differences.join("\n")}`);
   console.log(`All ${emittedFiles.length} generated JavaScript files match TypeScript.`);
 }
 

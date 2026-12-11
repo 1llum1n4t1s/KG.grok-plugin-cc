@@ -7,7 +7,7 @@
 
 ## 共通の検証
 
-- 実装変更後は `pnpm build`、`pnpm check-generated`、`pnpm test` を実行する。manifest の整合性は `pnpm check-version` で確認する。
+- 実装変更後は `bun run build`、`bun run check-generated`、`bun run test` を実行する。manifest の整合性は `bun run check-version` で確認する。
 - TypeScript の正本は `.mts`。`.mjs` は生成物で直接編集しない。
 - テストは fake Grok と、リポジトリ外の一時ディレクトリを使い、実アカウントへの実行と分離する。
 - 公開 CLI は前景・新規セッションの直接接続を維持し、通常経路へ旧 broker、状態の読込み・移行、自動 hook を接続しない。

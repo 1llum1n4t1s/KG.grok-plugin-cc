@@ -3,19 +3,19 @@
 ## English
 
 
-For development, use Bun 1.4.5 or later for package scripts and the pnpm version pinned in `packageManager` for the committed lockfile. Node compatibility CI uses the version pinned under `volta.node`. The distributed plugin supports Bun 1.4.5 or later and Node.js 22 or later on Windows, macOS, and Linux; Bun is preferred when both are available.
+For development, use the Bun version pinned in `packageManager` for dependency installation, package scripts, and the committed `bun.lock`. Node compatibility CI uses the version pinned under `volta.node`. The distributed plugin supports Bun 1.4.5 or later and Node.js 22 or later on Windows, macOS, and Linux; Bun is preferred when both are available.
 
 The `.mts` files in `plugins/grok/scripts/`, `scripts/`, and `tests/` are the TypeScript sources. Edit these files, then run:
 
 ```sh
-pnpm install --frozen-lockfile
-pnpm build
-pnpm check-generated
-pnpm test
-pnpm check-version
+bun install --frozen-lockfile
+bun run build
+bun run check-generated
+bun run test
+bun run check-version
 ```
 
-After installing dependencies with the pinned pnpm and `pnpm-lock.yaml`, package scripts use Bun with environment-file loading and automatic installation disabled. Use `bun --no-env-file --no-install --bun run build` for the TypeScript build. Missing dependencies fail without installation. Node compatibility CI invokes the corresponding `.mjs` scripts explicitly with Node.
+After installing dependencies with the pinned Bun and `bun.lock`, package scripts use Bun with environment-file loading and automatic installation disabled. Use `bun --no-env-file --no-install --bun run build` for the TypeScript build. Missing dependencies fail without installation. Node compatibility CI invokes the corresponding `.mjs` scripts explicitly with Node.
 
 `build` type-checks all TypeScript sources and emits adjacent `.mjs` files. Commit both sources and generated JavaScript. Keep `.mjs` extensions in imports and host commands: the distributed plugin runs directly on Bun or Node.js without a compiler. Prefer Rust first, Bun (TypeScript / JavaScript) second, and C# third for implementations. Languages needed for compatibility with existing products, frameworks, or SDKs may be used for that purpose only. PowerShell (including 7) and Windows batch implementations remain prohibited, including existing implementations. Bash is permitted. Preserve the existing Node.js runtime compatibility and limit migrations to the requested scope.
 
@@ -25,10 +25,10 @@ To update these binaries, use Windows with Visual Studio **18.11.12328.437**, de
 
 ```sh
 rustup toolchain install 1.97.1 --profile minimal --target i686-pc-windows-msvc,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc
-pnpm build
-pnpm build:native
-pnpm check:native
-pnpm test
+bun run build
+bun run build:native
+bun run check:native
+bun run test
 ```
 
 The scripts never invoke rustup or its proxies. After the developer explicitly installs Rust, they select existing cargo.exe and rustc.exe under RUSTUP_HOME/toolchains/1.97.1-<host>-pc-windows-msvc/bin (RUSTUP_HOME defaults to ~/.rustup), pin RUSTC to that compiler, and require the host and requested targets' lib/rustlib/<target>/lib directories to exist. No toolchain or target is downloaded; missing installations fail before Cargo runs. Windows host detection uses PROCESSOR_ARCHITEW6432, then PROCESSOR_ARCHITECTURE, then os.machine(); an unknown host fails. Compatible installed hosts are tried in order: ARM64 uses aarch64, x86_64, i686; x64 uses x86_64, i686; x86 uses i686. The test launcher builds for the selected host. CARGO is accepted only as an absolute path whose canonical file matches the selected toolchain's cargo.exe; proxy/PATH overrides are rejected without execution. RUSTUP does not select an executable for these scripts. Run the installation command above explicitly when needed. Direct rustup or rustup-managed cargo commands retain normal rustup behavior, including automatic installation where rustup permits it. Windows CI explicitly installs all three targets before verification.
@@ -47,9 +47,9 @@ For local Windows validation where Prunlet must manage deletion, use a dedicated
 
 ## 日本語
 
-開発用package scriptはBun 1.4.5以降を使い、lockfile管理は `packageManager` で固定したpnpmを使います。Node互換CIは `volta.node` の固定版を使います。配布プラグインは Windows・macOS・Linux で Bun 1.4.5 以降と Node.js 22 以降に対応し、両方ある場合は Bun を優先します。
+開発では依存導入・package script・lockfile（`bun.lock`）管理に `packageManager` で固定したBunを使います。Node互換CIは `volta.node` の固定版を使います。配布プラグインは Windows・macOS・Linux で Bun 1.4.5 以降と Node.js 22 以降に対応し、両方ある場合は Bun を優先します。
 
-固定pnpmと `pnpm-lock.yaml` で依存導入後、package scriptは環境ファイル読込みと自動導入を無効にしたBunで動きます。TypeScriptビルドは `bun --no-env-file --no-install --bun run build` を使います。依存が不足している場合は導入せず失敗します。Node互換CIは対応する `.mjs` をNodeで明示実行します。
+固定Bunと `bun.lock` で依存導入後、package scriptは環境ファイル読込みと自動導入を無効にしたBunで動きます。TypeScriptビルドは `bun --no-env-file --no-install --bun run build` を使います。依存が不足している場合は導入せず失敗します。Node互換CIは対応する `.mjs` をNodeで明示実行します。
 
 `plugins/grok/scripts/`、`scripts/`、`tests/` の `.mts` が TypeScript の正本です。編集後は上記のコマンドを実行し、ソースと生成された `.mjs` を一緒にコミットします。import とホストの起動コマンドは `.mjs` のまま維持します。利用者はコンパイラなしで Bun または Node.js から直接実行できます。実装は Rust を第一候補、Bun（TypeScript / JavaScript）を第二候補、C# を第三候補とします。既存製品・フレームワーク・SDK との互換性に必要な言語は、その用途に限って使用できます。PowerShell（7 を含む）・Windows バッチは既存分を含め実装に使用せず、Bash は使用できます。既存 Node.js ランタイムの互換性を保ち、移行は依頼範囲に限定します。
 

@@ -8,9 +8,9 @@
   "engines": {
     "node": ">=22.0.0"
   },
-  "packageManager": "pnpm@12.21.0",
+  "packageManager": "bun@1.4.5",
   "volta": {
-    "node": "26.13.1"
+    "node": "26.15.0"
   },
   "scripts": {
     "bump-version": "bun --no-env-file --no-install scripts/bump-version.mjs",

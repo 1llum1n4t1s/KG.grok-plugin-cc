@@ -23,13 +23,14 @@ jobs:
         with:
           node-version-file: 'package.json'
 
-      # このリポジトリの lockfile は pnpm-lock.yaml のみ。
-      # npm ci は package-lock.json が要るので使えない。
-      - name: Install pnpm
-        run: npm install -g "$(node -p "require('./package.json').packageManager")"
+      # このリポジトリの lockfile は bun.lock のみ。
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.5'
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: bun install --frozen-lockfile
 
       # check-generated は tsconfig.acp.json の全量型検査・生成を別領域で行い、
       # コミット済み .mjs との一致まで確かめるため、別途の build 工程は置かない。
@@ -70,10 +71,12 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: 'package.json'
-      - name: Install pnpm
-        run: npm install -g "$(node -p "require('./package.json').packageManager")"
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.5'
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: bun install --frozen-lockfile
       - name: Set up pinned Rust and Windows targets
         run: rustup toolchain install 1.97.1 --profile minimal --target i686-pc-windows-msvc,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc
       - name: Check committed JavaScript against TypeScript
@@ -107,7 +110,7 @@ jobs:
             node-architecture: x86
             expected-arch: ia32
           - runner: windows-11-arm
-            node-version: '26.13.1'
+            node-version: '26.15.0'
             node-architecture: arm64
             expected-arch: arm64
     defaults:

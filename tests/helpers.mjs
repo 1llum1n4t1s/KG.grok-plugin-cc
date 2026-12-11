@@ -15,7 +15,7 @@ export function grokFixtureEnv(scriptPath, wrapperPath) {
     if (process.platform === "win32") {
         const shim = process.env.GROK_TEST_SHIM;
         if (!shim || !path.isAbsolute(shim) || !fs.statSync(shim).isFile()) {
-            throw new Error("Windows fixtures require GROK_TEST_SHIM; run pnpm test to build it");
+            throw new Error("Windows fixtures require GROK_TEST_SHIM; run bun run test to build it");
         }
         bin = shim;
     }
