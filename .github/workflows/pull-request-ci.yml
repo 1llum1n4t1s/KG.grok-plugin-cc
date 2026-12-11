@@ -59,7 +59,7 @@ jobs:
 
   windows-boundaries:
     name: Windows process and snapshot boundaries
-    runs-on: windows-2025-vs2026
+    runs-on: windows-2025
     timeout-minutes: 90
     defaults:
       run:
@@ -78,11 +78,20 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
       - name: Set up pinned Rust and Windows targets
-        run: rustup toolchain install 1.97.1 --profile minimal --target i686-pc-windows-msvc,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc
+        run: rustup toolchain install 1.97.1-x86_64-pc-windows-gnullvm --profile minimal --target i686-pc-windows-gnullvm,aarch64-pc-windows-gnullvm
+      - name: Set up pinned llvm-mingw
+        run: node scripts/fetch-llvm-mingw.mjs
       - name: Check committed JavaScript against TypeScript
         run: node scripts/check-generated.mjs
       - name: Check committed native distribution against Rust
         run: node scripts/build-windows-helper.mjs --check
+      - name: Upload rebuilt native executables on mismatch
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rebuilt-native-helper
+          path: plugins/grok/native/target/check-native/*-pc-windows-gnullvm/release/grok-windows-helper.exe
+          if-no-files-found: ignore
       - name: Prepare isolated native Git fixture root
         run: |
           node --input-type=module <<'NODE'
@@ -105,7 +114,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: windows-2025-vs2026
+          - runner: windows-2025
             node-version: '22.0.0'
             node-architecture: x86
             expected-arch: ia32
@@ -170,8 +179,9 @@ jobs:
           fs.appendFileSync(process.env.GITHUB_ENV, `GROK_TEST_SHIM=${shim}\nGROK_GIT_NATIVE_FIXTURE_ROOT=${fixture}\n`);
           console.log(`Host fixture shim: ${shim}; distribution architecture: ${process.arch}`);
           NODE
-      # The ia32 job runs on the same x86_64 host image and Rust toolchain as windows-boundaries,
-      # whose scripts/run-tests.mts already runs these same host unit tests, so only arm64 needs them here.
+      # The ia32 job runs on the same x86_64 host image as windows-boundaries (but with the default MSVC host
+      # Rust toolchain), whose scripts/run-tests.mts already runs these same host unit tests with the pinned
+      # gnullvm toolchain, so only arm64 needs them here.
       - name: Test native host helper units
         if: matrix.expected-arch == 'arm64'
         run: rustup run 1.97.1 cargo test --locked --manifest-path plugins/grok/native/Cargo.toml --bin grok-windows-helper

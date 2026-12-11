@@ -16,6 +16,7 @@
     "bump-version": "bun --no-env-file --no-install scripts/bump-version.mjs",
     "check-version": "bun --no-env-file --no-install scripts/bump-version.mjs --check",
     "build": "bun --no-env-file --no-install --bun run tsc -p tsconfig.acp.json",
+    "setup:native": "bun --no-env-file --no-install scripts/fetch-llvm-mingw.mjs",
     "build:native": "bun --no-env-file --no-install scripts/build-windows-helper.mjs",
     "check:native": "bun --no-env-file --no-install scripts/build-windows-helper.mjs --check",
     "check-generated": "bun --no-env-file --no-install scripts/check-generated.mjs",

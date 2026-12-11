@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Rebuilt the Windows helper with the `*-pc-windows-gnullvm` targets and a pinned llvm-mingw (UCRT). The build no longer depends on Visual Studio or Windows SDK versions, and the same executables can be reproduced locally.
+
 ## 1.2.2
 
 - `grok:grok-rescue` recipes pass `--write` only when the user requested edits, and omit it for read-only work such as diagnosis, review, and research.

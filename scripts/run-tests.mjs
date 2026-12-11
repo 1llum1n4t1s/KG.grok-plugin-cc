@@ -5,6 +5,7 @@ import readline from "node:readline";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { installedRustToolchain, directRustEnvironment } from "./rust-toolchain-paths.mjs";
+import { installedLlvmMingw, gnullvmCargoEnvironment, crtStaticFlags, llvmMingwRelease } from "./llvm-mingw.mjs";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const manifest = path.join(root, "plugins", "grok", "native", "Cargo.toml");
 let activeChild;
@@ -36,9 +37,14 @@ function finish(result) {
 }
 async function buildShim() {
     const { cargo, rustc, host } = installedRustToolchain();
+    const llvm = installedLlvmMingw(root);
+    if (!llvm)
+        throw new Error(`Pinned llvm-mingw ${llvmMingwRelease} is not installed; run \`bun run setup:native\`.`);
     {
         let executable;
-        const cargoEnv = { ...directRustEnvironment(rustc), CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR || path.join(path.dirname(manifest), "target") };
+        // shim は PATH を持たないテスト環境から起動されるため、libunwind.dll を要しないよう +crt-static で静的結合する。
+        const cargoEnv = { ...gnullvmCargoEnvironment(directRustEnvironment(rustc), llvm, host.startsWith("aarch64") ? "aarch64" : "x86_64"),
+            CARGO_ENCODED_RUSTFLAGS: crtStaticFlags.join("\x1f"), CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR || path.join(path.dirname(manifest), "target") };
         const child = spawn(cargo, ["build", "--locked", "--target", host, "--manifest-path", manifest,
             "--bin", "grok-test-shim", "--message-format=json-render-diagnostics"], {
             cwd: root,
