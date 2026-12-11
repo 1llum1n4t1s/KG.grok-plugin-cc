@@ -13,8 +13,8 @@ const targets = [
     ["arm64", "aarch64-pc-windows-msvc"],
 ];
 const toolchain = rustToolchainVersion;
-const visualStudioVersion = "18.11.12328.437";
-const vcToolsVersion = "14.51.36231";
+const visualStudioVersion = "18.12.12412.261";
+const vcToolsVersion = "14.52.37025";
 const sdkVersion = "10.0.26100.0";
 function pinnedWindowsTools() {
     const programFiles = process.env["ProgramFiles(x86)"];
