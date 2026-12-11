@@ -213,7 +213,9 @@ describe("with a workspace and a Grok home", () => {
       const target = sessionImage();
       const link = path.join(path.dirname(target), "link.jpg");
       try { fs.symlinkSync(target, link, "file"); } catch { t.skip("symbolic links need privileges here"); return; }
-      assert.equal(isGrokSessionImage(link, env, "s1"), false);
+      // 後片付けはリンクを含むフォルダーを拒否するため、リンクは自分で外す。
+      try { assert.equal(isGrokSessionImage(link, env, "s1"), false); }
+      finally { fs.unlinkSync(link); }
     });
   });
 
@@ -341,9 +343,13 @@ describe("with a workspace and a Grok home", () => {
       const outside = path.join(home, "victim.jpg");
       fs.writeFileSync(outside, "victim");
       fs.mkdirSync(path.join(cwd, "out"));
-      try { fs.symlinkSync(outside, path.join(cwd, "out", "cube.jpg"), "file"); } catch { t.skip("symbolic links need privileges here"); return; }
-      assert.throws(() => copySessionImages([sessionImage()], output("cube.jpg"), cwd));
-      assert.equal(fs.readFileSync(outside, "utf8"), "victim");
+      const link = path.join(cwd, "out", "cube.jpg");
+      try { fs.symlinkSync(outside, link, "file"); } catch { t.skip("symbolic links need privileges here"); return; }
+      // 後片付けはリンクを含むフォルダーを拒否するため、リンクは自分で外す。
+      try {
+        assert.throws(() => copySessionImages([sessionImage()], output("cube.jpg"), cwd));
+        assert.equal(fs.readFileSync(outside, "utf8"), "victim");
+      } finally { fs.unlinkSync(link); }
     });
   });
 });
