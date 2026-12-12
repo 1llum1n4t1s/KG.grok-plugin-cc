@@ -48,7 +48,7 @@ const ACP_PROTOCOL_VERSION = 1;
 const DIRECT_HANDSHAKE_TIMEOUT_MS = 10_000;
 const CONTROL_RPC_TIMEOUT_MS = 30_000;
 const CLOSE_TIMEOUT_MS = 1_000;
-// 長寿命の共有プロセスでも、直近の診断だけを最大64K UTF-16コード単位で保持する。
+// 前景の単一セッション中に stderr が増え続けても、直近の診断だけを最大64K UTF-16コード単位で保持する。
 const STDERR_RETENTION_LIMIT = 65_536;
 /** callback / transport 由来の例外を、agent の RPC 応答証拠と混同しない。 */
 function normalizeTransportError(value) {
@@ -113,7 +113,6 @@ class AcpClientBase {
         this.permissionHandler = options.permissionHandler ?? null;
         this.writeDeniedHandler = options.onWriteDenied ?? null;
         this.framer = new JsonlFramer((line) => this.handleLine(line));
-        this.transport = "unknown";
         /** initialize の応答。モデル一覧や capabilities の確認に使う。 */
         this.initializeResult = null;
         this.exitPromise = new Promise((resolve) => {
@@ -318,7 +317,6 @@ class SpawnedAcpClient extends AcpClientBase {
     #posixAgentExit = null;
     constructor(cwd, options = {}) {
         super(cwd, options);
-        this.transport = "direct";
         this.windowsOwnedAgent = null;
         this.windowsOwnedStartup = null;
         this.windowsClosePromise = null;

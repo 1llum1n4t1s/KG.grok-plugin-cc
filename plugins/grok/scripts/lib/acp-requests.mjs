@@ -27,7 +27,7 @@ export function createReadOnlyPermissionResponder({ allowKinds = ["allow_once"] 
     };
 }
 /**
- * すべての権限要求を許可する応答器。書き込みを伴う委任ジョブ用。
+ * すべての権限要求を許可する応答器。書き込みを伴う task 用。
  */
 export function createAllowAllPermissionResponder() {
     return createReadOnlyPermissionResponder({

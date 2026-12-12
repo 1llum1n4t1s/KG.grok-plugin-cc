@@ -25,7 +25,7 @@ function reportProcessLookupFailure(options, lookup, startedAt, begin, timeoutMs
     status: Number.isInteger(result?.status) ? result.status : null, signal, errorCode,
     lastPhase: result ? "helper-returned" : "helper-not-returned"
   };
-  // 診断用の保存失敗で、同一性の判定やキャンセルの結果を変えない。
+  // 診断用の保存失敗で、同一性の判定や停止の結果を変えない。
   try { options.onProcessLookupDiagnostic?.(record); } catch { /* stderr への診断は続ける。 */ }
   // Stream.write の非同期 EPIPE で終了しないよう、閉じた stderr もここで同期的に捕捉する。
   try { fs.writeSync(process.stderr.fd, `[grok] Process lookup diagnostic ${JSON.stringify(record)}\n`); } catch { /* 診断は補助情報。 */ }

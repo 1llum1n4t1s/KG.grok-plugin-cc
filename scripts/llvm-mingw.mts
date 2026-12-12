@@ -32,7 +32,6 @@ export function installedLlvmMingw(root: string, directory: string = llvmMingwDi
   return directory;
 }
 
-export const nativeHostTriple = "x86_64-pc-windows-gnullvm";
 export const crtStaticFlags = ["-C", "target-feature=+crt-static"];
 
 /** gnullvm の linker と、host ユニットが動的参照する libunwind.dll を解決する PATH を足した環境を返す。 */

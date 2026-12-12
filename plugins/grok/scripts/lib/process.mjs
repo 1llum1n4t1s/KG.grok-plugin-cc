@@ -17,7 +17,7 @@ function reportProcessLookupFailure(options, lookup, startedAt, begin, timeoutMs
         status: Number.isInteger(result?.status) ? result.status : null, signal, errorCode,
         lastPhase: result ? "helper-returned" : "helper-not-returned"
     };
-    // 診断用の保存失敗で、同一性の判定やキャンセルの結果を変えない。
+    // 診断用の保存失敗で、同一性の判定や停止の結果を変えない。
     try {
         options.onProcessLookupDiagnostic?.(record);
     }

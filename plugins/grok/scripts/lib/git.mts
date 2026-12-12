@@ -1,6 +1,7 @@
 import type { ProcessOptions } from "./process.mjs";
 interface GitOptions extends ProcessOptions {
-  deadline?: number;
+  /** 解決済みの repo root。渡されたときは collectWorkingTreeSnapshot が ensureGitRepository を省く。 */
+  repoRoot?: string;
   base?: string;
   scope?: string;
   changedFiles?: string[];
@@ -41,7 +42,7 @@ export function readWindowsWorkingTreeFiles(repoRoot, relativePaths, options: Gi
   const incomplete = () => incompleteSnapshot("err.snapshot_unreadable");
   const result = runCommand(windowsHelperPath(), ["git-snapshot"], {
     shell: false, input: JSON.stringify({ root: path.resolve(repoRoot), paths: relativePaths }),
-    timeout: gitLookupTimeout(options, 15000), maxBuffer: 12 * 1024 * 1024
+    timeout: 15000, maxBuffer: 12 * 1024 * 1024
   });
   if (result.error || result.signal || result.status !== 0) throw incomplete();
   let response;
@@ -79,7 +80,7 @@ function readOnlyGitArgs(args, options: GitOptions = {}) {
 function git(cwd, args, options: GitOptions = {}) {
   const { quotePaths, ...commandOptions } = options;
   const result = runCommand("git", readOnlyGitArgs(args, { quotePaths }), {
-    cwd, ...commandOptions, timeout: gitLookupTimeout(options), env: { ...process.env, ...commandOptions.env, LC_ALL: "C" }, shell: false
+    cwd, ...commandOptions, timeout: options.timeout, env: { ...process.env, ...commandOptions.env, LC_ALL: "C" }, shell: false
   });
   assertGitStarted(result, cwd);
   if (result.status !== 0 && /unknown option[^\r\n]*--no-lazy-fetch/.test(result.stderr)) {
@@ -116,19 +117,11 @@ function assertGitStarted(result, cwd) {
   if (result.signal) throw new Error(t("err.git_terminated", { signal: result.signal }));
 }
 
-function gitLookupTimeout(options, fallback = options.timeout) {
-  if (options.deadline === undefined) return fallback;
-  if (!Number.isFinite(options.deadline)) throw new TypeError("Git lookup deadline must be finite");
-  const remaining = options.deadline - performance.now();
-  if (remaining <= 0) throw new Error("Git lookup deadline expired");
-  return Math.min(fallback ?? Infinity, Math.max(1, Math.ceil(remaining)));
-}
-
 function assertReadOnlyGitSupport(cwd, options: GitOptions = {}) {
   // 成功経路の追加 spawn と PATH/cwd をまたぐ能力キャッシュを避け、失敗時だけ
   // 同じ探索環境で実機能を調べる。repo/object を読まないため取得処理は起きない。
   const probe = runCommand("git", ["--no-pager", "--no-lazy-fetch", "--version"], {
-    cwd, env: { ...process.env, ...options.env, LC_ALL: "C" }, shell: false, timeout: gitLookupTimeout(options, 10000)
+    cwd, env: { ...process.env, ...options.env, LC_ALL: "C" }, shell: false, timeout: 10000
   });
   assertGitStarted(probe, cwd);
   if (probe.status !== 0 && /unknown option[^\r\n]*--no-lazy-fetch/.test(probe.stderr)) {
@@ -211,11 +204,9 @@ function assertCompleteBranchComparison(cwd, comparison) {
 
 export function ensureGitRepository(cwd, options: GitOptions = {}) {
   const result = git(cwd, ["rev-parse", "--show-toplevel"], options);
-  if (options.deadline !== undefined && performance.now() >= options.deadline) throw new Error("Git lookup deadline expired");
   if (result.error) throw new Error(t("err.git_lookup_failed", { detail: formatCommandFailure(result) }));
   if (result.status !== 0) {
     assertReadOnlyGitSupport(cwd, options);
-    if (options.deadline !== undefined && performance.now() >= options.deadline) throw new Error("Git lookup deadline expired");
     if (/^fatal: not a git repository(?:[ (:]|$)/m.test(result.stderr)) {
       throw Object.assign(new Error(t("err.git_not_a_repository")), { code: "GROK_NOT_GIT_REPOSITORY" });
     }
@@ -333,8 +324,7 @@ function replacementPatch(name, before, after, oldMode = "100644", newMode = "10
 }
 
 export function collectWorkingTreeSnapshot(cwd, options: GitOptions = {}) {
-  const checkDeadline = () => { if (options.deadline !== undefined) gitLookupTimeout(options); };
-  const repoRoot = ensureGitRepository(cwd, options);
+  const repoRoot = options.repoRoot ?? ensureGitRepository(cwd, options);
   const metadata = workingTreeMetadata(repoRoot, options);
   const files = readWindowsWorkingTreeFiles(repoRoot, metadata.paths, options);
   const confirmation = readWindowsWorkingTreeFiles(repoRoot, metadata.paths, options);
@@ -346,7 +336,6 @@ export function collectWorkingTreeSnapshot(cwd, options: GitOptions = {}) {
   const blobs = { entries: new Map(), totalBytes: 0 };
   const cleanFiles = new Map(files);
   for (const name of listUniqueFiles([...metadata.headFiles.keys()], [...metadata.index.keys()])) {
-    checkDeadline();
     const previous = metadata.headFiles.get(name);
     const indexed = metadata.index.get(name);
     if (previous?.oid !== indexed?.oid || previous?.mode !== indexed?.mode) staged.push(name);
@@ -367,7 +356,6 @@ export function collectWorkingTreeSnapshot(cwd, options: GitOptions = {}) {
   const state = { staged, unstaged, untracked: metadata.untracked, isDirty: Boolean(staged.length || unstaged.length || metadata.untracked.length) };
   const fingerprint = createHash("sha256").update(metadata.identity);
   const entries = metadata.paths.flatMap((name) => {
-    checkDeadline();
     const bytes = files.get(name);
     if (bytes === null) { fingerprint.update(`\0${name}\0missing\0`); return []; }
     fingerprint.update(`\0${name}\0${bytes.length}\0`).update(bytes);
@@ -389,14 +377,13 @@ export function collectWorkingTreeSnapshot(cwd, options: GitOptions = {}) {
     }
     return { stagedDiff, unstagedDiff };
   };
-  checkDeadline();
   return { version: 1, fingerprint: fingerprint.digest("hex"),
     indexFingerprint: createHash("sha256").update(metadata.indexIdentity).digest("hex"),
     head: metadata.head, files: entries, state, buildDiffs };
 }
 
 export function captureWorkingTreeReviewSnapshot(cwd, options: GitOptions = {}) {
-  return buildWorkingTreeReviewSnapshot(collectWorkingTreeSnapshot(cwd), options);
+  return buildWorkingTreeReviewSnapshot(collectWorkingTreeSnapshot(cwd, options.repoRoot ? { repoRoot: options.repoRoot } : {}), options);
 }
 
 /**
@@ -577,7 +564,8 @@ function buildAdversarialCollectionGuidance(options: GitOptions = {}) {
 
 export function collectReviewContext(cwd, target, options: GitOptions = {}) {
   const repoRoot = ensureGitRepository(cwd);
-  const currentBranch = getCurrentBranch(repoRoot);
+  // ブランチ名は branch モードの要約だけが使う。他のモードでは取得せず null にする。
+  const currentBranch = target.mode === "repo" || target.mode === "working-tree" ? null : getCurrentBranch(repoRoot);
   const maxInlineFiles = normalizeMaxInlineFiles(options.maxInlineFiles);
   const maxInlineDiffBytes = normalizeMaxInlineDiffBytes(options.maxInlineDiffBytes);
   let details;
@@ -606,7 +594,7 @@ export function collectReviewContext(cwd, target, options: GitOptions = {}) {
     const resolved = takeResolvedWorkingTreeSnapshot(target, repoRoot);
     const snapshot = resolved
       ? buildWorkingTreeReviewSnapshot(resolved, { maxInlineDiffBytes })
-      : captureWorkingTreeReviewSnapshot(repoRoot, { maxInlineDiffBytes });
+      : captureWorkingTreeReviewSnapshot(repoRoot, { maxInlineDiffBytes, repoRoot });
     const state = snapshot.state;
     diffBytes = Buffer.byteLength(snapshot.context);
     includeDiff = true;

@@ -484,6 +484,25 @@ function grokMissingMessage(availability) {
         return t("err.grok_missing_agent_stdio");
     return t("err.grok_not_installed", GROK_INSTALL_COMMANDS);
 }
+/** セッション開始前の共通処理。可用性確認 → (必要なら) prompt 検査 → モデル解決 → 拒否記録の順を保つ。 */
+function prepareRun(cwd, options, requirePrompt = false) {
+    const env = options.env ?? process.env;
+    const availability = requireGrokAvailability(cwd, env);
+    const prompt = options.prompt?.trim() || "";
+    if (requirePrompt && !prompt)
+        throw new Error(t("cli.prompt_required"));
+    const model = resolveRunModel(options, env);
+    const { permissionDenials, onDenied } = createPermissionDenialLog();
+    return { env, availability, prompt, model, permissionDenials, onDenied };
+}
+/** セッションを開始して準備完了を通知する。外部 MCP は呼ばせない（Grok は既定でグローバル MCP 設定を拾い、余計なトークンを使うため）。 */
+async function openSession(client, cwd, options, model, label, effort) {
+    emitProgress(options.onProgress, `Starting Grok ${label} session.`, "starting");
+    const session = await startSession(client, cwd, { model, defaultModels: DEFAULT_MODEL_CANDIDATES, effort, onProgress: options.onProgress, mcpServers: [] });
+    const sessionId = session.sessionId;
+    emitProgress(options.onProgress, `Session ready (${sessionId}).`, "starting", { sessionId });
+    return { session, sessionId };
+}
 /**
  * 読み取り専用のコードレビューを実行する。
  *
@@ -492,23 +511,11 @@ function grokMissingMessage(availability) {
  * 書き込み系ツールは権限応答側で拒否して読み取り専用を担保する。
  */
 export async function runGrokReview(cwd, options = {}) {
-    const env = options.env ?? process.env;
-    const availability = requireGrokAvailability(cwd, env);
-    const model = resolveRunModel(options, env);
     // 初期化・session/new 中の拒否も JSON 再出力後まで同じ記録へ残す。
-    const { permissionDenials, onDenied } = createPermissionDenialLog();
+    const { env, availability, model, permissionDenials, onDenied } = prepareRun(cwd, options);
     return withGrok(cwd, async (client) => {
-        emitProgress(options.onProgress, "Starting Grok review session.", "starting");
-        const session = await startSession(client, cwd, {
-            model,
-            defaultModels: DEFAULT_MODEL_CANDIDATES,
-            onProgress: options.onProgress,
-            // レビュー中に外部 MCP を呼ばせない。Grok は既定でユーザーの
-            // グローバル MCP 設定を拾ってしまい、余計なトークンを使うため。
-            mcpServers: []
-        });
-        const sessionId = session.sessionId;
-        emitProgress(options.onProgress, `Session ready (${sessionId}).`, "starting", { sessionId });
+        // review は effort を渡さない。
+        const { session, sessionId } = await openSession(client, cwd, options, model, "review", undefined);
         const promptText = buildReviewPrompt(options);
         const promptOptions = { onProgress: options.onProgress };
         let turnState = await runPrompt(client, sessionId, promptText, promptOptions);
@@ -653,19 +660,9 @@ function buildTurnResult(turnState, context) {
  * 書き込みを許すかどうかは options.readOnly で切り替える。
  */
 export async function runGrokTurn(cwd, options = {}) {
-    const env = options.env ?? process.env;
-    const availability = requireGrokAvailability(cwd, env);
-    const prompt = options.prompt?.trim() || "";
-    if (!prompt) {
-        throw new Error(t("cli.prompt_required"));
-    }
-    const model = resolveRunModel(options, env);
-    const { permissionDenials, onDenied } = createPermissionDenialLog();
+    const { env, availability, prompt, model, permissionDenials, onDenied } = prepareRun(cwd, options, true);
     return withGrok(cwd, async (client) => {
-        emitProgress(options.onProgress, "Starting Grok task session.", "starting");
-        const session = await startSession(client, cwd, { model, defaultModels: DEFAULT_MODEL_CANDIDATES, effort: options.effort, onProgress: options.onProgress, mcpServers: [] });
-        const sessionId = session.sessionId;
-        emitProgress(options.onProgress, `Session ready (${sessionId}).`, "starting", { sessionId });
+        const { session, sessionId } = await openSession(client, cwd, options, model, "task", options.effort);
         if (!options.readOnly) {
             client.setWriteDeniedHandler(onDenied);
             client.setPermissionHandler(createAllowAllPermissionResponder());
@@ -680,22 +677,13 @@ export async function runGrokTurn(cwd, options = {}) {
  * 保存先への複製は呼び出し側が imagePaths を見て行う。
  */
 export async function runGrokImagine(cwd, options = {}) {
-    const env = options.env ?? process.env;
-    const availability = requireGrokAvailability(cwd, env);
-    const prompt = options.prompt?.trim() || "";
-    if (!prompt)
-        throw new Error(t("cli.prompt_required"));
-    const model = resolveRunModel(options, env);
-    const { permissionDenials, onDenied } = createPermissionDenialLog();
+    const { env, availability, prompt, model, permissionDenials, onDenied } = prepareRun(cwd, options, true);
     const imageToolIds = new Set();
     const imagePaths = [];
     const seen = new Set();
     const failureTexts = [];
     return withGrok(cwd, async (client) => {
-        emitProgress(options.onProgress, "Starting Grok imagine session.", "starting");
-        const session = await startSession(client, cwd, { model, defaultModels: DEFAULT_MODEL_CANDIDATES, effort: options.effort, onProgress: options.onProgress, mcpServers: [] });
-        const sessionId = session.sessionId;
-        emitProgress(options.onProgress, `Session ready (${sessionId}).`, "starting", { sessionId });
+        const { session, sessionId } = await openSession(client, cwd, options, model, "imagine", options.effort);
         const turnState = await runPrompt(client, sessionId, prompt, {
             onProgress: options.onProgress,
             onUpdate: (update) => {

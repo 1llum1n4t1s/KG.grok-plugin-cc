@@ -54,6 +54,34 @@ export function errorDiagnostic(error) {
     ...(usageExhausted ? { classification: "usage-balance-exhausted", guidance: t("diag.usage_exhausted") } : {}) };
 }
 
+// imagine 診断の第 1 段。RPC 分類が無く、画像権限が欠けているときだけ image-entitlement-missing にする。
+export function imagineEntitlementDiagnostic(result, diagnostic, entitlement: boolean) {
+  if (diagnostic?.classification || !entitlement) return diagnostic;
+  return { message: result.error?.message ?? result.finalMessage ?? t("diag.image_entitlement"), rpcCode: result.error?.rpcCode ?? null, data: diagnostic?.data ?? null,
+    classification: "image-entitlement-missing", guidance: t("diag.image_entitlement") };
+}
+
+// imagine 診断の最終段（コピー後）。優先順は RPC 分類 → 画像権限（第 1 段）→ 信頼できないパス → 画像なし → コピー途中の失敗。
+export function imagineFinalDiagnostic(
+  { result, diagnostic, entitlement, turnFailed, savedCount, rejectedCount, copyFailure }:
+  { result; diagnostic; entitlement: boolean; turnFailed: boolean; savedCount: number; rejectedCount: number; copyFailure: string | null }
+) {
+  let next = diagnostic;
+  if (!savedCount && rejectedCount && !next?.classification) {
+    next = { ...(next ?? { message: t("imagine.untrusted_path"), rpcCode: null, data: null }), classification: "untrusted-image-path", guidance: t("imagine.untrusted_path") };
+  }
+  const succeeded = !turnFailed && !entitlement && savedCount > 0;
+  if (!succeeded && !next?.guidance && !result.error) {
+    next = { ...(next ?? { message: t("imagine.no_image"), rpcCode: null, data: null }), guidance: savedCount ? undefined : t("imagine.no_image") };
+  }
+  // 1 枚以上保存できていれば成功のまま、途中で打ち切った理由を診断に残す。
+  if (succeeded && copyFailure && !next) {
+    next = { message: copyFailure, rpcCode: null, data: null, classification: "image-copy-incomplete",
+      guidance: t("imagine.partial_copy", { saved: savedCount, detail: copyFailure }) };
+  }
+  return { diagnostic: next, succeeded, status: succeeded ? "completed" : "failed" };
+}
+
 // review / task 共通のターン未完了判定。
 // permissionDenials は意図的に `?.` を付けない（未定義なら例外になる従来の挙動を保つ）。
 // review 側は parseError を先に短絡評価するため、この関数を呼ぶ位置も変えないこと。

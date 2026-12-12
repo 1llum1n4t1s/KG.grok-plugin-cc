@@ -14,7 +14,7 @@ import { t } from "./i18n.mjs";
 import { windowsHelperPath } from "./windows-helper.mjs";
 import { buildShellCommand, getProcessSnapshot } from "./process.mjs";
 
-/** Windowsのdirect agent専用。workerや共有brokerをJobへ所属させない。 */
+/** Windowsのdirect agent専用。前景の単一セッションの agent だけをJobへ所属させ、呼び出し元の companion は含めない。 */
 export async function spawnWindowsAgent(cwd, command, args, options: WindowsAgentOptions = {}) {
   const owner = (options.getProcessSnapshotImpl ?? getProcessSnapshot)(process.pid);
   if (!/^win32-filetime:[0-9]+$/.test(owner?.startKey ?? "")) {

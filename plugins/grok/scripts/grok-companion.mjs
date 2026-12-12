@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildReviewPrompt, displayTargetLabel, errorDiagnostic, parseCompanionArgs, resolveModel, reviewKind, setupOutput, turnDiagnosticLines, turnIncomplete } from "./lib/companion-logic.mjs";
+import { buildReviewPrompt, displayTargetLabel, errorDiagnostic, imagineEntitlementDiagnostic, imagineFinalDiagnostic, parseCompanionArgs, resolveModel, reviewKind, setupOutput, turnDiagnosticLines, turnIncomplete } from "./lib/companion-logic.mjs";
 import { readStdinIfPiped } from "./lib/fs.mjs";
 import { collectReviewContext, resolveReviewTarget } from "./lib/git.mjs";
 import { EFFORT_NOT_APPLIED, getGrokAuthStatus, parseStructuredOutput, readOutputSchema, runGrokImagine, runGrokReview, runGrokTurn } from "./lib/grok.mjs";
@@ -138,30 +138,15 @@ async function main() {
         const result = await runGrokImagine(cwd, { prompt, model: model(options.model), effort: options.effort, onProgress: effortNoticeReporter(options.json), env: withImageModelEnv(process.env, requestedImageModel) });
         const entitlementText = [result.error?.message, result.toolFailureText].filter(Boolean).join("\n");
         const entitlement = isMissingImageEntitlement(entitlementText);
-        let diagnostic = errorDiagnostic(result.error);
-        if (!diagnostic?.classification && entitlement) {
-            diagnostic = { message: result.error?.message ?? result.finalMessage ?? t("diag.image_entitlement"), rpcCode: result.error?.rpcCode ?? null, data: diagnostic?.data ?? null,
-                classification: "image-entitlement-missing", guidance: t("diag.image_entitlement") };
-        }
+        const initialDiagnostic = imagineEntitlementDiagnostic(result, errorDiagnostic(result.error), entitlement);
         const turnFailed = turnIncomplete(result);
         const partitioned = turnFailed || entitlement ? { accepted: [], rejected: [] } : partitionSessionImages(result.imagePaths ?? [], process.env, result.sessionId);
         // セッション外のパスはコピーしないが、同じ結果にあるセッション画像までは捨てない。
         const copied = !turnFailed && !entitlement && partitioned.accepted.length
             ? copySessionImages(partitioned.accepted, destination, cwd) : { saved: [], failure: null };
         const images = copied.saved;
-        if (!images.length && partitioned.rejected.length && !diagnostic?.classification) {
-            diagnostic = { ...(diagnostic ?? { message: t("imagine.untrusted_path"), rpcCode: null, data: null }), classification: "untrusted-image-path", guidance: t("imagine.untrusted_path") };
-        }
-        const succeeded = !turnFailed && !entitlement && images.length > 0;
-        if (!succeeded && !diagnostic?.guidance && !result.error) {
-            diagnostic = { ...(diagnostic ?? { message: t("imagine.no_image"), rpcCode: null, data: null }), guidance: images.length ? undefined : t("imagine.no_image") };
-        }
-        // 1 枚以上保存できていれば成功のまま、途中で打ち切った理由を診断に残す。
-        if (succeeded && copied.failure && !diagnostic) {
-            diagnostic = { message: copied.failure, rpcCode: null, data: null, classification: "image-copy-incomplete",
-                guidance: t("imagine.partial_copy", { saved: images.length, detail: copied.failure }) };
-        }
-        const status = succeeded ? "completed" : "failed";
+        const { diagnostic, succeeded, status } = imagineFinalDiagnostic({ result, diagnostic: initialDiagnostic, entitlement, turnFailed,
+            savedCount: images.length, rejectedCount: partitioned.rejected.length, copyFailure: copied.failure });
         const turn = { ...result };
         delete turn.imagePaths;
         delete turn.toolFailureText;
