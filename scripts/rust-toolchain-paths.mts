@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-export const rustToolchainVersion = "1.97.1";
+export const rustToolchainVersion = "1.100.1";
 
 /** 配布 exe の再現生成に必須の host。host triple は Cargo の metadata に混ざるため固定する。 */
 export const canonicalNativeHost = "x86_64-pc-windows-gnullvm";

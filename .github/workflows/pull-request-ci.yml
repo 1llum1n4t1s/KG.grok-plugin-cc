@@ -19,7 +19,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: 'package.json'
 
@@ -51,11 +51,11 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up minimum supported Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.0.0'
       - name: Test committed distribution on Node.js 22.0
-        run: node --test --test-concurrency=4 tests/foreground-bridge-e2e.test.mjs tests/runtime.test.mjs
+        run: node --test --test-concurrency=4 tests/foreground-bridge-e2e.test.mjs tests/runtime.test.mjs tests/language.test.mjs
 
   windows-boundaries:
     name: Windows process and snapshot boundaries
@@ -68,7 +68,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: 'package.json'
       - name: Set up Bun
@@ -78,7 +78,7 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
       - name: Set up pinned Rust and Windows targets
-        run: rustup toolchain install 1.97.1-x86_64-pc-windows-gnullvm --profile minimal --target i686-pc-windows-gnullvm,aarch64-pc-windows-gnullvm
+        run: rustup toolchain install 1.100.1-x86_64-pc-windows-gnullvm --profile minimal --target i686-pc-windows-gnullvm,aarch64-pc-windows-gnullvm
       - name: Set up pinned llvm-mingw
         run: node scripts/fetch-llvm-mingw.mjs
       - name: Check committed JavaScript against TypeScript
@@ -131,7 +131,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up distribution test Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node-version }}
           architecture: ${{ matrix.node-architecture }}
@@ -147,8 +147,8 @@ jobs:
       # The Node architecture independently selects the checked-in helper exe.
       - name: Set up Rust for native host fixtures
         run: |
-          rustup toolchain install 1.97.1 --profile minimal
-          rustup run 1.97.1 rustc -vV
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup run 1.100.1 rustc -vV
       - name: Build native host shim and prepare fixture paths
         run: |
           node --input-type=module <<'NODE'
@@ -156,7 +156,7 @@ jobs:
           import fs from 'node:fs';
           import path from 'node:path';
           import { spawnSync } from 'node:child_process';
-          const result = spawnSync('rustup', ['run', '1.97.1', 'cargo', 'build', '--locked',
+          const result = spawnSync('rustup', ['run', '1.100.1', 'cargo', 'build', '--locked',
             '--manifest-path', 'plugins/grok/native/Cargo.toml', '--bin', 'grok-test-shim',
             '--message-format=json-render-diagnostics'], {
             encoding: 'utf8', shell: false, windowsHide: true, maxBuffer: 16 * 1024 * 1024,
@@ -184,7 +184,7 @@ jobs:
       # gnullvm toolchain, so only arm64 needs them here.
       - name: Test native host helper units
         if: matrix.expected-arch == 'arm64'
-        run: rustup run 1.97.1 cargo test --locked --manifest-path plugins/grok/native/Cargo.toml --bin grok-windows-helper
+        run: rustup run 1.100.1 cargo test --locked --manifest-path plugins/grok/native/Cargo.toml --bin grok-windows-helper
       # Do not run build:native: these tests must execute the committed exe.
       - name: Test committed distribution process and Git boundaries
         run: >-
