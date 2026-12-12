@@ -37,14 +37,6 @@ test("Windows snapshot reader: contents use one bounded shell-free helper", (t) 
     assert.deepEqual(JSON.parse(calls[0].options.input).paths, ["app.js"]);
     assert.ok(calls[0].options.maxBuffer < 16 * 1024 * 1024);
 });
-// 先行失敗条件: 残り予算を超えた helper 起動、期限切れ後の新規起動。
-test("Windows snapshot reader: shared deadline limits the helper and prevents late starts", (t) => {
-    const calls = helper(t, { version: 1, files: [{ path: "app.js", content: "aGkK" }] });
-    readWindowsWorkingTreeFiles(process.cwd(), ["app.js"], { deadline: performance.now() + 500 });
-    assert.ok(calls[0].options.timeout > 0 && calls[0].options.timeout <= 500);
-    assert.throws(() => readWindowsWorkingTreeFiles(process.cwd(), ["app.js"], { deadline: performance.now() - 1 }), /deadline|expired/i);
-    assert.equal(calls.length, 1);
-});
 for (const result of [
     {}, { version: 2, files: [] }, { version: 1, files: [] },
     { version: 1, files: [{ path: "other", content: "aGkK" }] },

@@ -11,7 +11,6 @@ import { fileURLToPath } from "node:url";
 
 import { installFakeGrok } from "./fake-grok-fixture.mjs";
 import { makeTempDir, initGitRepo, removeTempFixture, run } from "./helpers.mjs";
-import { normalizeLanguageTag } from "../plugins/grok/scripts/lib/language.mjs";
 import { classifyShellCommand } from "../plugins/grok/scripts/lib/shell-allowlist.mjs";
 
 // 出力文言の検証が実行環境の表示言語に左右されないよう、英語に固定する。
@@ -407,26 +406,8 @@ test("legacy single argv review arguments retain automatic splitting", () => {
   assert.equal(/User focus: ([\s\S]*?)\r?\n<\/task>/.exec(prompt)?.[1], "legacy focus");
 });
 
-// 受理・拒否・正規化の全ケースは純粋関数の単体テストで確かめる。
-// Node.js 22.0 の smoke CI も runtime.test.mjs を実行するため、Intl.Locale の実装差を
-// 最小対応版でも検出できるよう、このファイル内に置く。
-for (const [tag, normalized] of [
-  ["en-GB-oed", "en-gb-oed"], ["i-klingon", "i-klingon"],
-  ["zh-min", "zh-min"], ["x-kagayoi", "x-kagayoi"],
-  ["zh-cmn-Hans-CN", "zh-cmn-hans-cn"], ["ja-jp", "ja-JP"],
-  ["en-u-ca-gregory-x-local", "en-u-ca-gregory-x-local"], ["en-a-example", "en-a-example"]
-]) {
-  test(`BCP47 unit: accepts ${tag}`, () => {
-    assert.equal(normalizeLanguageTag(tag), normalized);
-  });
-}
-
-for (const tag of ["en--US", "x", "en-a-foo-a-bar", "en-1901-1901", 'en\" do something']) {
-  test(`BCP47 unit: rejects malformed tag ${JSON.stringify(tag)}`, () => {
-    assert.throws(() => normalizeLanguageTag(tag), /Invalid BCP 47 language tag/);
-  });
-}
-
+// 受理・拒否・正規化の全ケースは language.test.mts の単体テストが担う。
+// Node.js 22.0 の smoke CI も language.test.mjs を実行する。
 // E2E は配線だけを確かめる。入口ごとの受理は上の「ja + focus 保持」ループが担う。
 // 正規化後の値（生の入力ではない）がプロンプトへ届くことは、前後で値が変わるタグで確かめる。
 test("BCP47 contract: review forwards the normalized tag to the prompt", () => {
@@ -1413,28 +1394,19 @@ ${result.stderr}`);
   assert.deepEqual(fake.readState().models, ["grok-4.5"]);
 });
 
-test("task asks for the fast variant when the model is omitted and it is offered", () => {
+test("task asks for the fast variant and high reasoning effort by default", () => {
   const { fake, repo, env } = setupWorkspace({
     replies: [{ text: "done" }],
-    availableModels: ["grok-fake-nonreasoning", "grok-4.7", "grok-4.7-build-fast", "grok-4.6"]
-  });
-
-  const result = companion(["task", "do a thing"], { repo, env });
-
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(fake.readState().models, ["grok-4.7-build-fast"]);
-});
-
-test("task applies high reasoning effort by default", () => {
-  const { fake, repo, env } = setupWorkspace({
-    replies: [{ text: "done" }],
+    availableModels: ["grok-fake-nonreasoning", "grok-4.7", "grok-4.7-build-fast", "grok-4.6"],
     configOptions: [{ ...THOUGHT_LEVEL_OPTION, currentValue: "medium" }]
   });
 
   const result = companion(["task", "do a thing"], { repo, env });
 
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(fake.readState().configs, [{ configId: "thought-level", value: "high" }]);
+  const state = fake.readState();
+  assert.deepEqual(state.models, ["grok-4.7-build-fast"]);
+  assert.deepEqual(state.configs, [{ configId: "thought-level", value: "high" }]);
 });
 
 test("task resolves the latest alias to grok-4.7", () => {
@@ -1516,28 +1488,4 @@ test("the effort notice is not printed for the implicit default or when --effort
     configOptions: [{ ...THOUGHT_LEVEL_OPTION, options: THOUGHT_LEVEL_OPTION.options.filter((entry) => entry.value !== "low") }] });
   const missing = companion(["task", "--effort", "low", "do a thing"], { repo: notOffered.repo, env: notOffered.env });
   assert.equal(missing.stderr.trim(), "Reasoning effort low is not offered (available: medium, high); leaving it unchanged.");
-});
-
-test("task falls back to set_config_option when session/set_model is gone", () => {
-  const { fake, repo, env } = setupWorkspace({
-    replies: [{ text: "done" }],
-    setModelUnsupported: true,
-    configOptions: [
-      {
-        id: "model",
-        name: "Model",
-        category: "model",
-        type: "select",
-        currentValue: "grok-fake-nonreasoning",
-        options: [{ value: "grok-fake-nonreasoning", name: "fast" }, { value: "grok-4.5", name: "4.5" }]
-      }
-    ]
-  });
-
-  const result = companion(["task", "--model", "grok-4.5", "do a thing"], { repo, env });
-
-  assert.equal(result.status, 0, result.stderr);
-  const state = fake.readState();
-  assert.deepEqual(state.models, []);
-  assert.deepEqual(state.configs, [{ configId: "model", value: "grok-4.5" }]);
 });

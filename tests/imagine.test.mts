@@ -8,12 +8,8 @@ import { fileURLToPath } from "node:url";
 import { installFakeGrok } from "./fake-grok-fixture.mjs";
 import { makeTempDir, removeTempFixture } from "./helpers.mjs";
 import {
-  assertImagineAspect,
   copySessionImages,
-  extractGeneratedImagePaths,
-  imagineBilling,
-  isImageGenerationTool,
-  isMissingImageEntitlement
+  imagineBilling
 } from "../plugins/grok/scripts/lib/imagine.mjs";
 
 process.env.GROK_PLUGIN_LANGUAGE = "en";
@@ -52,27 +48,6 @@ function unlinkLink(link: string) {
 function imagine(args: string[], env: NodeJS.ProcessEnv, cwd: string) {
   return spawnSync(process.execPath, [cli, ...args], { cwd, env, encoding: "utf8", timeout: 15000 });
 }
-
-test("image result parsers accept the JSON path and the Windows prose path", () => {
-  const jsonPath = extractGeneratedImagePaths({
-    content: [{ type: "content", content: { type: "text", text: JSON.stringify({ path: "/tmp/probe/images/1.jpg", filename: "1.jpg", session_folder: "images" }) } }]
-  });
-  assert.deepEqual(jsonPath, ["/tmp/probe/images/1.jpg"]);
-  const prose = String.raw`Image generated and saved to \\?\C:\Users\Dell\.grok\sessions\abc\images\1.jpg.`;
-  assert.deepEqual(extractGeneratedImagePaths({ content: [{ type: "text", text: prose }] }), [String.raw`C:\Users\Dell\.grok\sessions\abc\images\1.jpg`]);
-});
-
-test("image entitlement matches only an image-tool SuperGrok failure", () => {
-  assert.equal(isMissingImageEntitlement("Grok Build's image tools need a SuperGrok subscription."), true);
-  assert.equal(isMissingImageEntitlement("usage balance exhausted"), false);
-  assert.equal(isMissingImageEntitlement("SuperGrok includes chat"), false);
-  assert.equal(isImageGenerationTool({ title: "image_gen", rawInput: { prompt: "cube" } }), true);
-  assert.equal(isImageGenerationTool({ title: "imagine: cube", rawInput: { variant: "ImageGen" } }), true);
-  assert.equal(isImageGenerationTool({ title: "imagine: delete repo" }), false);
-  assert.equal(isImageGenerationTool({ title: "video_gen", rawInput: { variant: "VideoGen" } }), false);
-  assert.equal(isImageGenerationTool({ title: "imagine-video: cube" }), false);
-  assert.throws(() => assertImagineAspect("7:1"), /7:1/);
-});
 
 test("API key billing is refused until opt-in, and subscription sign-in is not", () => {
   const api = imagineBilling({ XAI_API_KEY: "secret" }, false);
@@ -177,31 +152,6 @@ test("subscription sign-in copies a prose-reported session image without API opt
     assert.match(result.stdout, /Saved: /);
     assert.equal(fs.readFileSync(path.join(cwd, "grok-imagine", "1.jpg")).toString("hex"), jpeg.toString("hex"));
     assert.doesNotMatch(result.stdout, /--allow-api-billing/);
-  } finally {
-    removeTempFixture(cwd, { recursive: true, force: true });
-    removeTempFixture(home, { recursive: true, force: true });
-    removeTempFixture(fake.binDir, { recursive: true, force: true });
-  }
-});
-
-test("an existing output name is not overwritten", () => {
-  const home = makeTempDir("grok-imagine-home-");
-  const source = sessionImage(home);
-  const fake = installFakeGrok({ replies: [{
-    requestPermissionFor: { title: "image_gen", kind: "other", rawInput: { prompt: "cube" } },
-    updates: imageUpdates(source),
-    text: "saved"
-  }] });
-  const cwd = makeTempDir("grok-imagine-cwd-");
-  fs.mkdirSync(path.join(cwd, "grok-imagine"));
-  fs.writeFileSync(path.join(cwd, "grok-imagine", "1.jpg"), "old");
-  const env = { ...fake.env, HOME: home, USERPROFILE: home };
-  delete env.XAI_API_KEY;
-  try {
-    const result = imagine(["imagine", "cube"], env, cwd);
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(fs.readFileSync(path.join(cwd, "grok-imagine", "1.jpg"), "utf8"), "old");
-    assert.equal(fs.readFileSync(path.join(cwd, "grok-imagine", "1-2.jpg")).toString("hex"), jpeg.toString("hex"));
   } finally {
     removeTempFixture(cwd, { recursive: true, force: true });
     removeTempFixture(home, { recursive: true, force: true });

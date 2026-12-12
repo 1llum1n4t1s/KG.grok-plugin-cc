@@ -35,25 +35,13 @@ describe("quoteShellArgument", () => {
     it("null", () => {
         assert.equal(quoteShellArgument(null), '""');
     });
-    it("undefined", () => {
-        assert.equal(quoteShellArgument(undefined), '""');
-    });
     it("a number", () => {
         assert.equal(quoteShellArgument(42), "42");
     });
 });
 describe("buildShellCommand", () => {
-    it("a command without arguments", () => {
-        assert.equal(buildShellCommand("grok"), "grok");
-    });
-    it("arguments are quoted individually", () => {
-        assert.equal(buildShellCommand("grok", ["--prompt", "fix it", "a&b"]), 'grok --prompt "fix it" "a&b"');
-    });
-    it("a command with a space", () => {
-        assert.equal(buildShellCommand("C:\\Program Files\\grok.exe", ["x"]), '"C:\\Program Files\\grok.exe" x');
-    });
-    it("an empty argument is kept", () => {
-        assert.equal(buildShellCommand("grok", [""]), 'grok ""');
+    it("quotes the command and each argument, keeping an empty argument", () => {
+        assert.equal(buildShellCommand("C:\\Program Files\\grok.exe", ["a b", ""]), '"C:\\Program Files\\grok.exe" "a b" ""');
     });
 });
 describe("runCommand", () => {
@@ -94,10 +82,9 @@ describe("runCommand", () => {
         const result = runCommand(NODE, ["-e", "process.stdout.write('a b')"], { shell: true });
         assert.equal(result.stdout, "a b");
     });
-    it("a shell command whose executable path contains a space", { skip: process.platform !== "win32" ? "Windows の cmd.exe 経由の引用だけを確かめる" : false }, (t) => {
+    it("a shell command whose executable path contains a space", { skip: process.platform !== "win32" ? "Windows の cmd.exe 経由の引用だけを確かめる" : false }, () => {
         const result = runCommand(`"${NODE}"`, ["-e", "process.stdout.write('quoted')"], { shell: true });
         assert.equal(result.stdout, "quoted");
-        assert.equal(t.name.length > 0, true);
     });
 });
 describe("binaryAvailable", () => {

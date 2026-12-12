@@ -2,7 +2,7 @@ process.env.GROK_PLUGIN_LANGUAGE = "en";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { GROK_INSTALL_COMMANDS } from "../plugins/grok/scripts/lib/grok.mjs";
-import { errorDiagnostic, parseCompanionArgs, setupGuidance, setupOutput, turnDiagnosticLines } from "../plugins/grok/scripts/lib/companion-logic.mjs";
+import { errorDiagnostic, imagineEntitlementDiagnostic, imagineFinalDiagnostic, parseCompanionArgs, setupGuidance, setupOutput, turnDiagnosticLines } from "../plugins/grok/scripts/lib/companion-logic.mjs";
 const VALUES = ["cwd", "model", "language"];
 const BOOLEANS = ["json", "wait"];
 const parse = (argv) => parseCompanionArgs(argv, VALUES, BOOLEANS);
@@ -95,6 +95,52 @@ test("errorDiagnostic: 402 でも別メッセージなら分類しない", () =>
 });
 test("errorDiagnostic: 利用枠メッセージでも 402 以外なら分類しない", () => {
     assert.equal(errorDiagnostic({ message: "m", data: { data: { http_status: 500, message: "usage balance exhausted" } } })?.classification, undefined);
+});
+const imagineBase = { result: { error: null }, diagnostic: null, entitlement: false, turnFailed: false, savedCount: 0, rejectedCount: 0, copyFailure: null };
+test("imagineEntitlementDiagnostic: RPC 分類が先に付いていればそのまま返す", () => {
+    const diagnostic = { message: "m", rpcCode: 1, data: null, classification: "usage-balance-exhausted", guidance: "g" };
+    assert.equal(imagineEntitlementDiagnostic({ error: { message: "m" } }, diagnostic, true), diagnostic);
+});
+test("imagineEntitlementDiagnostic: 画像権限が無ければ分類を付ける", () => {
+    const d = imagineEntitlementDiagnostic({ error: { message: "denied", rpcCode: 7 } }, { message: "denied", rpcCode: 7, data: null }, true);
+    assert.equal(d?.classification, "image-entitlement-missing");
+    assert.equal(d?.rpcCode, 7);
+    assert.ok(d?.guidance);
+});
+test("imagineEntitlementDiagnostic: 権限問題でなければ診断を変えない", () => {
+    assert.equal(imagineEntitlementDiagnostic({ error: null }, null, false), null);
+});
+test("imagineFinalDiagnostic: 信頼できないパスだけなら untrusted-image-path", () => {
+    const out = imagineFinalDiagnostic({ ...imagineBase, rejectedCount: 1 });
+    assert.equal(out.diagnostic?.classification, "untrusted-image-path");
+    assert.equal(out.succeeded, false);
+    assert.equal(out.status, "failed");
+});
+test("imagineFinalDiagnostic: 既存の分類は untrusted で上書きしない", () => {
+    const diagnostic = { message: "m", rpcCode: null, data: null, classification: "image-entitlement-missing", guidance: "g" };
+    const out = imagineFinalDiagnostic({ ...imagineBase, diagnostic, entitlement: true, rejectedCount: 1 });
+    assert.equal(out.diagnostic, diagnostic);
+});
+test("imagineFinalDiagnostic: 画像もエラーも無ければ no_image の案内を付ける", () => {
+    const out = imagineFinalDiagnostic(imagineBase);
+    assert.equal(out.diagnostic?.classification, undefined);
+    assert.match(out.diagnostic?.guidance ?? "", /./);
+    assert.equal(out.status, "failed");
+});
+test("imagineFinalDiagnostic: エラーがあれば no_image の案内を足さない", () => {
+    const out = imagineFinalDiagnostic({ ...imagineBase, result: { error: { message: "x" } } });
+    assert.equal(out.diagnostic, null);
+});
+test("imagineFinalDiagnostic: 保存できて診断が無ければコピー途中の失敗を残す", () => {
+    const out = imagineFinalDiagnostic({ ...imagineBase, savedCount: 2, copyFailure: "disk full" });
+    assert.equal(out.succeeded, true);
+    assert.equal(out.status, "completed");
+    assert.equal(out.diagnostic?.classification, "image-copy-incomplete");
+    assert.match(out.diagnostic?.guidance ?? "", /disk full/);
+});
+test("imagineFinalDiagnostic: 保存できて失敗も無ければ診断なしで成功", () => {
+    const out = imagineFinalDiagnostic({ ...imagineBase, savedCount: 1 });
+    assert.deepEqual({ d: out.diagnostic, s: out.succeeded }, { d: null, s: true });
 });
 const done = { status: "completed", stopReason: "end_turn", turnStopUnconfirmed: false, permissionDenials: [] };
 const lines = (diagnostic, result, options) => [...turnDiagnosticLines(diagnostic, result, options)];

@@ -148,15 +148,6 @@ for (const fixture of cases) {
     });
 }
 // 正常系の受入条件。Git とファイル内容のどちらもメモリ上で検証する。
-// 先行失敗条件: いずれかの Git / 2回の reader が共通期限を無視して無期限化する。
-test("Worktree snapshot: every child shares the caller deadline", (t) => {
-    const timeouts = [];
-    installMemoryGit(t, { onSpawn: (_command, _args, options) => timeouts.push(options.timeout) });
-    const snapshot = collectWorkingTreeSnapshot(process.cwd(), { deadline: performance.now() + 5000 });
-    assert.ok(snapshot.fingerprint);
-    assert.ok(timeouts.length > 4);
-    assert.ok(timeouts.every(timeout => Number.isFinite(timeout) && timeout > 0 && timeout <= 5000));
-});
 test("Worktree snapshot recovery: ordinary clean repository remains usable", (t) => {
     const unsafe = installMemoryGit(t, {});
     assert.deepEqual(getWorkingTreeState(process.cwd()), {

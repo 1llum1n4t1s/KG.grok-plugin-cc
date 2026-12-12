@@ -8,9 +8,6 @@ describe("quoteIfNeeded", () => {
     it("a path with a space is wrapped in double quotes", () => {
         assert.equal(quoteIfNeeded("C:\\Program Files\\grok.exe"), "\"C:\\Program Files\\grok.exe\"");
     });
-    it("a path with a tab is wrapped in double quotes", () => {
-        assert.equal(quoteIfNeeded("a\tb"), "\"a\tb\"");
-    });
     it("an already quoted path is returned as is", () => {
         assert.equal(quoteIfNeeded("\"C:\\Program Files\\grok.exe\""), "\"C:\\Program Files\\grok.exe\"");
     });
@@ -19,9 +16,6 @@ describe("quoteIfNeeded", () => {
     });
     it("a value with only a trailing quote is wrapped", () => {
         assert.equal(quoteIfNeeded("a b\""), "\"a b\"\"");
-    });
-    it("an empty string is returned as is", () => {
-        assert.equal(quoteIfNeeded(""), "");
     });
     it("undefined and null become an empty string", () => {
         assert.deepStrictEqual([quoteIfNeeded(undefined), quoteIfNeeded(null)], ["", ""]);

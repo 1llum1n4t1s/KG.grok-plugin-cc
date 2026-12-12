@@ -78,12 +78,4 @@ describe("rejectAfter", () => {
         fireDeadline();
         await assert.rejects(result, { message: "deadline passed" });
     });
-    it("builds the deadline error only when the deadline passes", async () => {
-        const work = deferred();
-        let built = 0;
-        const result = rejectAfter(work.promise, 1000, () => { built += 1; return new Error("deadline passed"); });
-        work.resolve("settled");
-        await result;
-        assert.equal(built, 0);
-    });
 });

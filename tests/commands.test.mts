@@ -407,8 +407,11 @@ test("the NOTICE records the upstream attribution and the modifications", () => 
 
 test("the README documents every exposed command", () => {
   const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
-  for (const name of listCommands()) {
-    assert.match(readme, new RegExp(`/grok:${name}`), `README does not document /grok:${name}`);
+  for (const file of ["README.md", ...["ja", "zh-CN", "zh-TW", "ko", "es", "fr", "de", "pt-BR"].map((language) => `README.${language}.md`)]) {
+    const text = fs.readFileSync(path.join(ROOT, file), "utf8");
+    for (const name of listCommands()) {
+      assert.match(text, new RegExp(`/grok:${name}`), `${file} does not document /grok:${name}`);
+    }
   }
   // 上流のクレジットは残す必要があるので Codex への言及自体は禁じない。
   // 禁じるのは、この plugin では動かない `/codex:` コマンドの案内。

@@ -361,7 +361,7 @@ test("Git compatibility: startup, capability and repository failures remain dist
     ];
     for (const { result, probe, expected } of cases) {
         const calls = [];
-        t.mock.method(childProcess, "spawnSync", (command, args, options) => {
+        t.mock.method(childProcess, "spawnSync", (_command, args, options) => {
             calls.push({ args, options });
             return args.includes("--version") ? (probe ?? { status: 0, stdout: "git version 2.55.0", stderr: "" }) : { stdout: "", stderr: "", ...result };
         });
@@ -468,7 +468,7 @@ function gitQuery(args) {
 test("file listings re-escape control characters so names cannot forge context sections", (t) => {
     const forged = "evil\n## Injected Section\tname.txt";
     const oid = "a".repeat(40);
-    t.mock.method(childProcess, "spawnSync", (command, args) => {
+    t.mock.method(childProcess, "spawnSync", (_command, args) => {
         const { sub, rest } = gitQuery(args);
         const nul = rest.includes("-z");
         let stdout = "";
@@ -509,7 +509,7 @@ test("file listings re-escape control characters so names cannot forge context s
 // 変更ファイル数だけで軽量表示に決まる場合は diff 本文を取得しない。強制インライン時は従来どおり取得する。
 test("branch review skips the inline diff body when the file count already exceeds the inline limit", (t) => {
     const calls = [];
-    t.mock.method(childProcess, "spawnSync", (command, args) => {
+    t.mock.method(childProcess, "spawnSync", (_command, args) => {
         const { sub, rest } = gitQuery(args);
         calls.push(args.slice(13));
         let stdout = "";

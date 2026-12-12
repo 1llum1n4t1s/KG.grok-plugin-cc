@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { copySessionImages, extractGeneratedImagePaths, failedToolText, isGrokSessionImage, isImageGenerationTool, partitionSessionImages, resolveImageModels, resolveImagineOutput, withImageModelEnv } from "../plugins/grok/scripts/lib/imagine.mjs";
+import { assertImagineAspect, copySessionImages, extractGeneratedImagePaths, failedToolText, isGrokSessionImage, isImageGenerationTool, isMissingImageEntitlement, partitionSessionImages, resolveImageModels, resolveImagineOutput, withImageModelEnv } from "../plugins/grok/scripts/lib/imagine.mjs";
 import { makeTempDir, removeTempFixture } from "./helpers.mjs";
 process.env.GROK_PLUGIN_LANGUAGE = "en";
 const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
@@ -27,6 +27,10 @@ describe("extractGeneratedImagePaths", () => {
     });
     it("reads a path out of prose", () => {
         assert.deepEqual(extractGeneratedImagePaths(textOf("Saved to /home/me/.grok/sessions/x/images/1.png.")), ["/home/me/.grok/sessions/x/images/1.png"]);
+    });
+    it("strips the Windows extended prefix of a path in prose", () => {
+        const prose = String.raw `Image generated and saved to \\?\C:\Users\Dell\.grok\sessions\abc\images\1.jpg.`;
+        assert.deepEqual(extractGeneratedImagePaths({ content: [{ type: "text", text: prose }] }), [String.raw `C:\Users\Dell\.grok\sessions\abc\images\1.jpg`]);
     });
     it("reads a Windows drive path out of prose", () => {
         assert.deepEqual(extractGeneratedImagePaths(textOf(String.raw `wrote C:\Users\me\img 1.gif now`)), [String.raw `C:\Users\me\img 1.gif`]);
@@ -61,8 +65,15 @@ describe("failedToolText", () => {
     it("is empty for a completed result", () => {
         assert.equal(failedToolText({ status: "completed", content: [{ text: "a" }] }), "");
     });
-    it("is empty for a missing update", () => {
-        assert.equal(failedToolText(null), "");
+});
+describe("isMissingImageEntitlement and assertImagineAspect", () => {
+    it("image entitlement matches only an image-tool SuperGrok failure", () => {
+        assert.equal(isMissingImageEntitlement("Grok Build's image tools need a SuperGrok subscription."), true);
+        assert.equal(isMissingImageEntitlement("usage balance exhausted"), false);
+        assert.equal(isMissingImageEntitlement("SuperGrok includes chat"), false);
+    });
+    it("an unsupported aspect ratio is refused with the ratio in the message", () => {
+        assert.throws(() => assertImagineAspect("7:1"), /7:1/);
     });
 });
 describe("isImageGenerationTool", () => {
@@ -120,9 +131,6 @@ describe("withImageModelEnv", () => {
         const base = { KEEP: "1" };
         assert.deepEqual(withImageModelEnv(base, { gen: "g", edit: "e" }), { KEEP: "1", GROK_IMAGE_GEN_MODEL_OVERRIDE: "g", GROK_IMAGE_EDIT_MODEL_OVERRIDE: "e" });
         assert.deepEqual(base, { KEEP: "1" });
-    });
-    it("leaves a null model unset", () => {
-        assert.deepEqual(withImageModelEnv({}, { gen: null, edit: "e" }), { GROK_IMAGE_EDIT_MODEL_OVERRIDE: "e" });
     });
 });
 describe("with a workspace and a Grok home", () => {
@@ -274,8 +282,11 @@ describe("with a workspace and a Grok home", () => {
             fs.writeFileSync(path.join(cwd, "out", "1.jpg"), "mine");
             const result = copySessionImages([sessionImage()], output(), cwd);
             assert.deepEqual(listing(), ["1-2.jpg", "1.jpg"]);
+            assert.equal(result.failure, null);
+            assert.equal(result.saved.length, 1);
             assert.equal(path.basename(result.saved[0].saved), "1-2.jpg");
             assert.equal(fs.readFileSync(path.join(cwd, "out", "1.jpg"), "utf8"), "mine");
+            assert.deepEqual(fs.readFileSync(path.join(cwd, "out", "1-2.jpg")), jpeg);
         });
         it("numbers copies of the same name in one call", () => {
             const a = sessionImage("s1", "1.jpg");

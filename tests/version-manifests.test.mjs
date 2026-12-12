@@ -164,9 +164,12 @@ describe("runBumpVersion", () => {
         const root = fixtureRoot(t);
         assert.equal(runBumpVersion(["--root", root, "--check"]), "All version metadata matches 1.0.2.");
     });
-    it("--check with a version", (t) => {
-        const root = fixtureRoot(t);
-        assert.equal(runBumpVersion(["--root", root, "--check", "1.0.2"]), "All version metadata matches 1.0.2.");
+    it("--check with a version compares against it instead of package.json", (t) => {
+        const root = fixtureRoot(t, { package: "1.0.3" });
+        assert.throws(() => runBumpVersion(["--root", root, "--check", "1.0.2"]), new Error([
+            "Version metadata is out of sync:",
+            `${MANIFESTS.package} version: expected 1.0.2, found 1.0.3`
+        ].join("\n")));
     });
     it("--check lists every stale manifest", (t) => {
         const root = fixtureRoot(t, { package: "1.0.3" });
