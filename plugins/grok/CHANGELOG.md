@@ -2,7 +2,10 @@
 
 ## Unreleased
 
+## 1.2.3
+
 - Rebuilt the Windows helper with the `*-pc-windows-gnullvm` targets and a pinned llvm-mingw (UCRT). The build no longer depends on Visual Studio or Windows SDK versions, and the same executables can be reproduced locally.
+- Rebuilt the Windows helper with Rust 1.100.1.
 
 ## 1.2.2
 

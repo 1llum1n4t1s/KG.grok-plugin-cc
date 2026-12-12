@@ -4,7 +4,10 @@ Git のバージョン記録・コミット差分と既存の変更履歴をも�
 
 ## 未リリース
 
+## [1.2.3] — 2026-12-12
+
 - Windows helper を `*-pc-windows-gnullvm` と固定版の llvm-mingw（UCRT）で再生成しました。VS・Windows SDK の版に依存せず、手元でも CI と同じ実行ファイルを作れます。
+- Windows helper を Rust 1.100.1 で作り直しました。
 
 ## [1.2.2] — 2026-12-02
 
