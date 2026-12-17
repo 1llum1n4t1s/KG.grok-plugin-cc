@@ -4,6 +4,11 @@ Git のバージョン記録・コミット差分と既存の変更履歴をも�
 
 ## 未リリース
 
+## [1.2.4] — 2026-12-18
+
+- Bun で起動するとき、作業対象リポジトリの `bunfig.toml` に書かれた `preload` が companion より先に実行される問題を直しました。同梱の空の `config/bunfig.toml` を `--config=` で指定します。
+- Windows helper を llvm-mingw 20261215（LLVM 23.1.8）と windows-sys 0.101.0 で作り直しました。
+
 ## [1.2.3] — 2026-12-12
 
 - Windows helper を `*-pc-windows-gnullvm` と固定版の llvm-mingw（UCRT）で再生成しました。VS・Windows SDK の版に依存せず、手元でも CI と同じ実行ファイルを作れます。

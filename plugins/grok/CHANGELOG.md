@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 1.2.4
+
+- Fixed: when started with Bun, the `preload` of the target repository's `bunfig.toml` ran before the companion. The launch recipes and the internal supervisor now pass the bundled empty `config/bunfig.toml` with `--config=`.
+- Rebuilt the Windows helper with llvm-mingw 20261215 (LLVM 23.1.8) and windows-sys 0.101.0.
+
 ## 1.2.3
 
 - Rebuilt the Windows helper with the `*-pc-windows-gnullvm` targets and a pinned llvm-mingw (UCRT). The build no longer depends on Visual Studio or Windows SDK versions, and the same executables can be reproduced locally.
