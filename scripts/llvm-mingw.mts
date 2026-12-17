@@ -2,13 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 
 /** Windows helper の再現可能ビルドに使う llvm-mingw の固定値。 */
-export const llvmMingwRelease = "20261202";
-export const llvmMingwLlvmVersion = "23.1.7";
+export const llvmMingwRelease = "20261215";
+export const llvmMingwLlvmVersion = "23.1.8";
 export const llvmMingwDirectoryName = `llvm-mingw-${llvmMingwRelease}-ucrt-x86_64`;
 export const llvmMingwAsset = `${llvmMingwDirectoryName}.zip`;
 export const llvmMingwUrl = `https://github.com/mstorsjo/llvm-mingw/releases/download/${llvmMingwRelease}/${llvmMingwAsset}`;
-export const llvmMingwSize = 190692164;
-export const llvmMingwSha256 = "89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158";
+export const llvmMingwSize = 190743735;
+export const llvmMingwSha256 = "3a8a99a53ba23f48e8f9c41214e3170a97aeb1b0b7d9dd2eb4e2c514669a2797";
 export const llvmMingwMarker = ".grok-llvm-mingw.json";
 export const llvmMingwWrappers = ["i686", "x86_64", "aarch64"].map((arch) => `${arch}-w64-mingw32-clang.exe`);
 
