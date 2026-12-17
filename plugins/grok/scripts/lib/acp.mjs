@@ -27,6 +27,8 @@ export { containWorkspacePath, createAllowAllPermissionResponder, createReadOnly
 const PLUGIN_MANIFEST_URL = new URL("../../.codex-plugin/plugin.json", import.meta.url);
 const PLUGIN_MANIFEST = JSON.parse(fs.readFileSync(PLUGIN_MANIFEST_URL, "utf8"));
 const POSIX_AGENT_SUPERVISOR = fileURLToPath(new URL("./posix-agent-supervisor.mjs", import.meta.url));
+// 監督の Bun は作業対象を cwd に起動するため、対象の bunfig.toml（preload）を読ませない。
+const BUN_CONFIG = fileURLToPath(new URL("../../config/bunfig.toml", import.meta.url));
 const promptFailureEvidence = new WeakMap();
 const promptSuccessEvidence = new WeakMap();
 /** 実際の prompt RPC 応答を受けた時点の停止・未送信証拠を返す。 */
@@ -356,7 +358,7 @@ class SpawnedAcpClient extends AcpClientBase {
                 if (this.closed || this.closeStarted)
                     throw new Error("Direct Grok agent was closed before spawn.");
                 this.directAgentSpawnAttempted = true;
-                this.proc = childProcess.spawn(process.execPath, [...("bun" in process.versions ? ["--no-env-file"] : []), POSIX_AGENT_SUPERVISOR, command, ...args], {
+                this.proc = childProcess.spawn(process.execPath, [...("bun" in process.versions ? [`--config=${BUN_CONFIG}`, "--no-env-file"] : []), POSIX_AGENT_SUPERVISOR, command, ...args], {
                     cwd: this.cwd,
                     env: this.options.env ?? process.env,
                     stdio: ["pipe", "pipe", "pipe", "pipe"],

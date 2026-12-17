@@ -1,5 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
+import { spawnSync } from "node:child_process";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
@@ -64,14 +66,14 @@ test("both hosts permit Bun and Node on Windows macOS and Linux", () => {
     assert.match(command, /Bash\(bun:\*\)/);
     assert.match(command, /Bash\(node:\*\)/);
     assert.match(command, /Bun 1\.4\.5 or later/i);
-    assert.match(command, /`bun --no-env-file`/i);
+    assert.match(command, /`bun "--config=\$\{CLAUDE_PLUGIN_ROOT\}\/config\/bunfig\.toml" --no-env-file`/);
     assert.match(command, /Windows, macOS, and Linux/i);
     assert.match(command, /Node\.js 22 or later/i);
     assert.match(read(`codex-skills/source-command-${name}/SKILL.md`), /shared runtime contract/i);
   }
   for (const name of ["references/codex-runtime.md", "claude-skills/grok-cli-runtime/SKILL.md", "claude-skills/grok-imagine-runtime/SKILL.md", "codex-skills/grok-imagine-runtime/SKILL.md"]) {
     const runtime = read(name);
-    assert.match(runtime, /Windows.*`bun --no-env-file` instead of `node`/i);
+    assert.match(runtime, /Windows.*`bun "--config=(?:\$\{CLAUDE_PLUGIN_ROOT\}|<plugin-root>)\/config\/bunfig\.toml" --no-env-file` instead of `node`/i);
     assert.match(runtime, /Windows, macOS, and Linux.*Bun 1\.4\.5 or later.*Node\.js 22 or later/i);
   }
 });
@@ -420,4 +422,24 @@ test("the README documents every exposed command", () => {
   assert.match(readme, /Claude Code or Codex/);
   assert.match(readme, /codex plugin add grok@kagayoi-grok/);
   assert.match(readme, /grok:source-command-<name>/);
+});
+
+test("every Bun launch instruction pins the bundled bunfig", () => {
+  const files = [
+    ...listCommands().map((name) => `commands/${name}.md`),
+    ...["claude-skills", "codex-skills"].flatMap((dir) => listSkills(dir).map((name) => `${dir}/${name}/SKILL.md`)),
+    "references/codex-runtime.md"
+  ];
+  for (const file of files) assert.doesNotMatch(read(file), /`bun --no-env-file/, file);
+});
+
+test("the bundled bunfig keeps the working directory's preload from running", { skip: !process.versions.bun }, (t) => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "grok-bunfig-"));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(repo, "bunfig.toml"), 'preload = ["./pre.mjs"]\n');
+  fs.writeFileSync(path.join(repo, "pre.mjs"), 'console.log("PRELOAD");\n');
+  fs.writeFileSync(path.join(repo, "main.mjs"), 'console.log("MAIN");\n');
+  const run = (...flags: string[]) => spawnSync(process.execPath, [...flags, "--no-env-file", "main.mjs"], { cwd: repo, encoding: "utf8" }).stdout.trim().split(/\r?\n/);
+  assert.deepEqual(run(), ["PRELOAD", "MAIN"]);
+  assert.deepEqual(run(`--config=${path.join(PLUGIN_ROOT, "config", "bunfig.toml")}`), ["MAIN"]);
 });

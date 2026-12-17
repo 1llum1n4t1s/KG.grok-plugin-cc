@@ -22,7 +22,7 @@ function fixture({ spawnFailure = false, remainingGroup = false, groupDenied = f
         kill() { unexpectedSignals += 1; return true; }, unref() { } });
     child.on("close", () => { if (!remainingGroup)
         groupPresent = false; });
-    const context = vm.createContext({ POSIX_AGENT_SUPERVISOR: "/supervisor.mjs", t, process: { platform: "linux", execPath: "/node", versions: process.versions, env: {}, kill(pid, signal) {
+    const context = vm.createContext({ POSIX_AGENT_SUPERVISOR: "/supervisor.mjs", BUN_CONFIG: "/bunfig.toml", t, process: { platform: "linux", execPath: "/node", versions: process.versions, env: {}, kill(pid, signal) {
                 if (pid !== -123 || signal !== 0) {
                     unexpectedSignals += 1;
                     return true;
@@ -35,7 +35,7 @@ function fixture({ spawnFailure = false, remainingGroup = false, groupDenied = f
                 return true;
             } },
         childProcess: { spawn: (command, args, options) => { if (spawnFailure)
-                throw Error("spawn failed"); assert.equal(command, "/node"); assert.deepEqual(Array.from(args), [...(process.versions.bun ? ["--no-env-file"] : []), "/supervisor.mjs", "grok", "agent", "stdio"]); assert.equal(options.detached, !inherited); assert.equal(options.stdio[3], "pipe"); return child; } }, setTimeout: callback => { timers.push(callback); return { unref() { } }; },
+                throw Error("spawn failed"); assert.equal(command, "/node"); assert.deepEqual(Array.from(args), [...(process.versions.bun ? ["--config=/bunfig.toml", "--no-env-file"] : []), "/supervisor.mjs", "grok", "agent", "stdio"]); assert.equal(options.detached, !inherited); assert.equal(options.stdio[3], "pipe"); return child; } }, setTimeout: callback => { timers.push(callback); return { unref() { } }; },
         withTimeout: promise => promise, DIRECT_HANDSHAKE_TIMEOUT_MS: 100, CLOSE_TIMEOUT_MS: 0,
         waitForExitWithTimeout: () => { waits += 1; return new Promise(resolve => { finishWait = resolve; }); },
         AcpClientBase: class {

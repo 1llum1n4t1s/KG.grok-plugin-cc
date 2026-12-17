@@ -1,0 +1,3 @@
+# Intentionally empty. Pass this file as `bun --config=<path>` so that Bun never
+# reads the bunfig.toml of the repository the companion runs in (its `preload`
+# would execute that repository's code before the companion starts).
