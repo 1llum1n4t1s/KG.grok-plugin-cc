@@ -235,11 +235,24 @@ test("imagine copies images only and requires an explicit API billing opt-in", (
   assert.match(codex, /usage-balance-exhausted/);
   // The image model options are forwarded only when the user names a model, and the generation ID is never reused for edits.
   assert.match(claude, /argument-hint:.*--image-model <id>.*--image-edit-model <id>/);
+  // A caller may pass its own prompt file; the command forwards it and leaves the cleanup to the caller.
+  assert.match(claude, /argument-hint:.*--prompt-file <path>/);
+  assert.match(claude, /already contain `--prompt-file <path>`[\s\S]*do not delete it/i);
   assert.match(claude, /only when the user or the calling skill specifies an image model[\s\S]*never reuse the generation ID for edits/i);
   assert.match(codex, /--image-model, and --image-edit-model[\s\S]*never invent an image model ID/i);
   for (const name of ["claude-skills", "codex-skills"]) {
     assert.match(read(`${name}/grok-imagine-runtime/SKILL.md`), /`--image-model <id>`[\s\S]*`--image-edit-model <id>`[\s\S]*only when the user or the workflow specifies an image model[\s\S]*requestedImageModel/);
   }
+});
+
+test("Claude task commands advertise --prompt-file and leave a caller's file in place", () => {
+  const rescue = read("commands/rescue.md");
+  assert.match(rescue, /^argument-hint:.*--write.*--model <model>.*--effort low\|medium\|high.*--prompt-file <path>/m);
+  assert.match(rescue, /already contain `--prompt-file <path>`[\s\S]*forward the path as given[\s\S]*do not delete it/i);
+  // Forwarding the file alone would drop the X search instructions, so its text goes into the composed request.
+  const x = read("commands/x.md");
+  assert.match(x, /^argument-hint:.*--prompt-file <path>/m);
+  assert.match(x, /already contain `--prompt-file <path>`[\s\S]*instead of forwarding the file alone[\s\S]*do not change or delete that file/i);
 });
 
 test("models may invoke every Claude command, only on the user's or their skill's request", () => {
