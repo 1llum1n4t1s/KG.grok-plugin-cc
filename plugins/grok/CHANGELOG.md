@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 1.2.5
+
+- Bun 1.5.0 or later is now required. Node.js is no longer used: the command and skill entry points launch the companion only with Bun, and stop with a report when Bun is unavailable.
+- Removed the 32-bit Windows (ia32) helper, because Bun has no 32-bit Windows build. Windows x64 and ARM64 are supported.
+- In Claude Code, the model can now invoke every `/grok:*` command, so skills the user started can use them. Each description limits use to requests from the user or such a skill. `/grok:rescue` treats an edit as requested only if the user asked for it, and `/grok:imagine` does not treat `--allow-api-billing` passed by a skill or model as consent. Codex entry points are unchanged.
+- The read-only shell check now denies options hidden with backslashes, `$1` / `$@`, or tricky quoting, and reads outside the workspace such as `cat Env:…`, `cat .\./x`, and `cat a,..\x`.
+- On Windows with `core.autocrlf` enabled, working tree collection no longer starts Git once per unchanged CRLF file, which makes it faster.
+- With `core.autocrlf` enabled, files that mix CRLF and LF can now be reviewed. As Git does, CRLF is compared as LF. A changed file with a bare CR still makes the review incomplete.
+- Passing only `--help` or `-h` to a companion command, such as `task --help`, now prints the usage instead of sending it to Grok. It is still treated as request text when more text follows or when it comes after `--`.
+- Imagine fails before generating (and using quota) when the `--output` file already exists. When an extension mismatch prevents saving, the message says where the generated image is. A partially written image is no longer reported as saved.
+- A Grok binary that ends by a signal is no longer treated as available, and a known launch failure reason is shown in the guidance and in `/grok:setup`.
+
 ## 1.2.4
 
 - Fixed: when started with Bun, the `preload` of the target repository's `bunfig.toml` ran before the companion. The launch recipes and the internal supervisor now pass the bundled empty `config/bunfig.toml` with `--config=`.
