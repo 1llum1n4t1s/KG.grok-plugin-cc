@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.2.6
+
 - `/grok:imagine` now lists `--prompt-file <path>` in its argument hint and explains what happens when the caller passes one: the file is used as the image description as is, and its cleanup is left to the caller.
 - `/grok:rescue` and `/grok:x` now have an argument hint and explain how a passed `--prompt-file <path>` is handled: rescue uses the file as the task as is, and X search sends its text to Grok together with the search instructions. Neither deletes the passed file.
 
