@@ -5,4 +5,5 @@
 - skill の追加・移動時は、両 manifest の `skills` と `tests/commands.test.mjs` を照合し、Claude 専用 helper を Codex の公開 skill ディレクトリへ混在させない。構成は [DESIGN.md](../../DESIGN.md#主要コンポーネント) を参照する。
 - ホスト連携を変えるときは `tests/commands.test.mjs` の関連ケースと `hooks/hooks.json` の空の登録を照合する。テストの fake Grok と一時ディレクトリを使って、実アカウントへの実行と分離する。一時領域は `tests/helpers.mjs` と同様にリポジトリ外へ置き、Git 基点の検出がテスト対象へ干渉しないようにする。
 - 両ホストの入口で plugin root と空白を含むパスを扱う。複数行タスクのプロンプトファイルと引数の渡し方は Codex 実行契約にそろえる。
+- Claude Code のコマンドが呼び出し側から `--prompt-file` を受け取る場合、そのファイルは書き換えず削除しない。後片付けは渡した側の責任で、コマンドが消すのは自分で作ったファイルだけである。`/grok:x` は検索の指示を落とさないよう、ファイルをそのまま転送せず内容を依頼文に組み込む。
 - 入口の起動手順や companion 内部の子プロセスで Bun を起動するときは、`--no-env-file` に加えて `--config=<plugin-root>/config/bunfig.toml` を渡す。省くと、作業対象の `bunfig.toml` の `preload` が先に実行されるためである。入口の記述は `tests/commands.test.mjs` で確認する。
