@@ -63,8 +63,8 @@ const TARGETS = [
 export function usage() {
     return [
         "Usage:",
-        "  node scripts/bump-version.mjs <version>",
-        "  node scripts/bump-version.mjs --check [version]",
+        "  bun run bump-version <version>",
+        "  bun run check-version [version]",
         "",
         "Options:",
         "  --check       Verify manifest versions. Uses package.json when version is omitted.",

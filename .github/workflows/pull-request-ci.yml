@@ -18,16 +18,11 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: 'package.json'
-
       # このリポジトリの lockfile は bun.lock のみ。
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: '1.4.5'
+          bun-version-file: 'package.json'
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -35,27 +30,13 @@ jobs:
       # check-generated は tsconfig.acp.json の全量型検査・生成を別領域で行い、
       # コミット済み .mjs との一致まで確かめるため、別途の build 工程は置かない。
       - name: Check committed JavaScript against TypeScript
-        run: node scripts/check-generated.mjs
+        run: bun run check-generated
 
       - name: Run test suite
-        run: node scripts/run-tests.mjs
+        run: bun run test
 
       - name: Check manifest versions
-        run: node scripts/bump-version.mjs --check
-
-  node-22-smoke:
-    name: Node.js 22.0 distribution smoke
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up minimum supported Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '22.0.0'
-      - name: Test committed distribution on Node.js 22.0
-        run: node --test --test-concurrency=4 tests/foreground-bridge-e2e.test.mjs tests/runtime.test.mjs tests/language.test.mjs
+        run: bun run check-version
 
   windows-boundaries:
     name: Windows process and snapshot boundaries
@@ -67,24 +48,20 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: 'package.json'
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: '1.4.5'
+          bun-version-file: 'package.json'
       - name: Install dependencies
         run: bun install --frozen-lockfile
-      - name: Set up pinned Rust and Windows targets
-        run: rustup toolchain install 1.100.1-x86_64-pc-windows-gnullvm --profile minimal --target i686-pc-windows-gnullvm,aarch64-pc-windows-gnullvm
+      - name: Set up pinned Rust and Windows target
+        run: rustup toolchain install 1.100.1-x86_64-pc-windows-gnullvm --profile minimal --target aarch64-pc-windows-gnullvm
       - name: Set up pinned llvm-mingw
-        run: node scripts/fetch-llvm-mingw.mjs
+        run: bun run setup:native
       - name: Check committed JavaScript against TypeScript
-        run: node scripts/check-generated.mjs
+        run: bun run check-generated
       - name: Check committed native distribution against Rust
-        run: node scripts/build-windows-helper.mjs --check
+        run: bun run check:native
       - name: Upload rebuilt native executables on mismatch
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -94,64 +71,49 @@ jobs:
           if-no-files-found: ignore
       - name: Prepare isolated native Git fixture root
         run: |
-          node --input-type=module <<'NODE'
+          bun --no-env-file --no-install run - <<'JS'
           import fs from 'node:fs';
           import path from 'node:path';
           const root = path.resolve(fs.mkdtempSync(path.join(path.resolve(process.env.RUNNER_TEMP), 'grok-git-native-')));
           fs.appendFileSync(process.env.GITHUB_ENV, `GROK_GIT_NATIVE_FIXTURE_ROOT=${root}\n`);
-          NODE
-      # The Node test runner builds the native fixture shim, runs Rust unit tests, and passes
+          JS
+      # The test runner builds the native fixture shim, runs Rust unit tests, and passes
       # GROK_TEST_SHIM to the real process ownership and Git boundary tests.
       # Exercise checked-in helper executables; do not replace them before tests.
       - name: Test committed Windows distribution and native boundaries
-        run: node scripts/run-tests.mjs
+        run: bun run test
 
   windows-architecture-smoke:
-    name: Windows distribution smoke (${{ matrix.expected-arch }})
-    runs-on: ${{ matrix.runner }}
+    name: Windows distribution smoke (arm64)
+    runs-on: windows-11-arm
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: windows-2025
-            node-version: '22.0.0'
-            node-architecture: x86
-            expected-arch: ia32
-          - runner: windows-11-arm
-            node-version: '26.15.0'
-            node-architecture: arm64
-            expected-arch: arm64
     defaults:
       run:
         shell: bash
-    env:
-      GROK_EXPECTED_NODE_ARCH: ${{ matrix.expected-arch }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up distribution test Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          node-version: ${{ matrix.node-version }}
-          architecture: ${{ matrix.node-architecture }}
-      - name: Assert Windows Node.js architecture
+          bun-version-file: 'package.json'
+      - name: Assert Windows Bun architecture
         run: |
-          node --input-type=module <<'NODE'
+          bun --no-env-file --no-install run - <<'JS'
           import assert from 'node:assert/strict';
           assert.equal(process.platform, 'win32');
-          assert.equal(process.arch, process.env.GROK_EXPECTED_NODE_ARCH);
-          console.log(`Distribution test: Node ${process.version}, process.arch=${process.arch}`);
-          NODE
+          assert.equal(process.arch, 'arm64');
+          console.log(`Distribution test: Bun ${Bun.version}, process.arch=${process.arch}`);
+          JS
       # Rust builds only the fixture shim and unit tests for its default host.
-      # The Node architecture independently selects the checked-in helper exe.
+      # The Bun architecture independently selects the checked-in helper exe.
       - name: Set up Rust for native host fixtures
         run: |
           rustup toolchain install 1.100.1 --profile minimal
           rustup run 1.100.1 rustc -vV
       - name: Build native host shim and prepare fixture paths
         run: |
-          node --input-type=module <<'NODE'
+          bun --no-env-file --no-install run - <<'JS'
           import assert from 'node:assert/strict';
           import fs from 'node:fs';
           import path from 'node:path';
@@ -178,19 +140,15 @@ jobs:
           const fixture = path.resolve(fs.mkdtempSync(path.join(path.resolve(process.env.RUNNER_TEMP), 'grok-git-native-')));
           fs.appendFileSync(process.env.GITHUB_ENV, `GROK_TEST_SHIM=${shim}\nGROK_GIT_NATIVE_FIXTURE_ROOT=${fixture}\n`);
           console.log(`Host fixture shim: ${shim}; distribution architecture: ${process.arch}`);
-          NODE
-      # The ia32 job runs on the same x86_64 host image as windows-boundaries (but with the default MSVC host
-      # Rust toolchain), whose scripts/run-tests.mts already runs these same host unit tests with the pinned
-      # gnullvm toolchain, so only arm64 needs them here.
+          JS
       - name: Test native host helper units
-        if: matrix.expected-arch == 'arm64'
         run: rustup run 1.100.1 cargo test --locked --manifest-path plugins/grok/native/Cargo.toml --bin grok-windows-helper
       # Do not run build:native: these tests must execute the committed exe.
       - name: Test committed distribution process and Git boundaries
         run: >-
-          node --test --test-concurrency=2
-          tests/foreground-owned-process-e2e.test.mjs
-          tests/windows-owned-process-e2e.test.mjs
-          tests/git-missing-directory-native.test.mjs
-          tests/windows-agent-control.test.mjs
-          tests/acp.test.mjs
+          bun --no-env-file --no-install test --parallel=2 --timeout=45000
+          ./tests/foreground-owned-process-e2e.test.mjs
+          ./tests/windows-owned-process-e2e.test.mjs
+          ./tests/git-missing-directory-native.test.mjs
+          ./tests/windows-agent-control.test.mjs
+          ./tests/acp.test.mjs

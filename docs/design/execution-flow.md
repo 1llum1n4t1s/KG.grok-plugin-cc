@@ -4,7 +4,7 @@
 
 POSIX では専用プロセスグループの supervisor が Grok の標準入出力を中継せず継承させ、親だけが保持する監視パイプの EOF で所有グループを停止する。親が強制終了しても supervisor は自身が leader として生きているグループに停止信号を送り、期限後は強制終了する。通常の終了確認もグループと標準入出力の終了を待つ。
 
-Windows では `windows-agent.mjs` が Node.js の `process.arch` に対応する同梱 helper を選び、専用 Job の supervisor を起動する。helper は親 PID と作成 FILETIME、制御用名前付きパイプの所有者を照合し、Grok の起動プロセスを Job に所属させた停止状態で作成してから再開する。親の終了・制御接続の切断時は所有 Job を停止し、helper 自体の終了時も kill-on-close で子孫を回収する。Node.js 側は nonce が一致する制御接続から同じ Job の `ActiveProcesses=0` を示す停止通知を受けた場合だけ終了確認を成立させる。PID の不在や helper の終了だけでは成功扱いしない。
+Windows では `windows-agent.mjs` が実行中の Bun の `process.arch` に対応する同梱 helper を選び、専用 Job の supervisor を起動する。helper は親 PID と作成 FILETIME、制御用名前付きパイプの所有者を照合し、Grok の起動プロセスを Job に所属させた停止状態で作成してから再開する。親の終了・制御接続の切断時は所有 Job を停止し、helper 自体の終了時も kill-on-close で子孫を回収する。companion 側は nonce が一致する制御接続から同じ Job の `ActiveProcesses=0` を示す停止通知を受けた場合だけ終了確認を成立させる。PID の不在や helper の終了だけでは成功扱いしない。
 
 ホストの入口から `grok-companion.mjs` を呼び、`grok.mjs` の `withGrok` を経て `GrokAcpClient.connectForeground` でローカルの `grok agent stdio` に接続する。ACP の初期化、新規セッション、プロンプト送信、結果受信、agent の終了を同じ呼出しが担当する。setup は新規セッションを作成して認証を確かめ、タスクのプロンプトは送らない。X 検索と rescue は `task` を利用する。imagine は同じ前景セッションを `imagine` サブコマンドから開始し、新しい接続方式は持たない。
 

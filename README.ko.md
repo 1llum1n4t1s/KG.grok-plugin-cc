@@ -6,7 +6,7 @@ Claude Code 또는 Codex에서 Grok Build를 실행하여 코드 리뷰, 저장�
 
 ## 요구 사항 및 설치
 
-[Grok Build](https://x.ai/cli)를 설치하고(`grok agent stdio`를 지원해야 하며, 필요하면 `grok update`를 실행하십시오), 로그인하거나 API 키를 설정한 다음 Git 2.45 이상(또는 `--no-lazy-fetch`가 백포트된 Git 빌드)을 설치하십시오. Windows, macOS, Linux에서는 Bun 1.4.5 이상 또는 Node.js 22 이상을 설치하며, 둘 다 있으면 Bun을 우선합니다. Grok 사용 요금은 사용한 계정 또는 API 키에 청구됩니다. Windows helper는 번들되어 있으므로 Rust나 MSVC가 필요하지 않습니다.
+[Grok Build](https://x.ai/cli)를 설치하고(`grok agent stdio`를 지원해야 하며, 필요하면 `grok update`를 실행하십시오), 로그인하거나 API 키를 설정한 다음 Git 2.45 이상(또는 `--no-lazy-fetch`가 백포트된 Git 빌드)을 설치하십시오. Windows, macOS, Linux에서는 Bun 1.5.0 이상을 설치하십시오. Node.js는 사용하지 않습니다. Grok 사용 요금은 사용한 계정 또는 API 키에 청구됩니다. Windows helper는 번들되어 있으므로 Rust나 MSVC가 필요하지 않습니다.
 
 Claude Code에서:
 

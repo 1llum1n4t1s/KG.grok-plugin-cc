@@ -2,14 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 
 /** Windows helper の配布 exe を検査する純粋関数群（PE を TypeScript で直接読む）。 */
-export const peMachines = { ia32: 0x14c, x64: 0x8664, arm64: 0xaa64 } as const;
+export const peMachines = { x64: 0x8664, arm64: 0xaa64 } as const;
 export type PeArchitecture = keyof typeof peMachines;
 
-const IMAGE_FILE_LARGE_ADDRESS_AWARE = 0x20;
 const DLL_HIGH_ENTROPY_VA = 0x20;
 const DLL_DYNAMIC_BASE = 0x40;
 const DLL_NX_COMPAT = 0x100;
-const DLL_NO_SEH = 0x400;
 const DLL_TERMINAL_SERVER_AWARE = 0x8000;
 
 // 許可する import は Windows 標準の DLL（UCRT は api-ms-win-crt-* 経由）だけ。MinGW 実行時 DLL は静的結合のため出てはならない。
@@ -20,7 +18,7 @@ export function isAllowedImport(name: string): boolean {
   return allowedImports.some((pattern) => pattern.test(name.toLowerCase()));
 }
 
-export function readPeImports(data: Buffer): { machine: number; timestamp: number; characteristics: number; dllCharacteristics: number; imports: string[] } {
+export function readPeImports(data: Buffer): { machine: number; timestamp: number; dllCharacteristics: number; imports: string[] } {
   const peOffset = data.readUInt32LE(0x3c);
   if (data.toString("latin1", peOffset, peOffset + 4) !== "PE\0\0") throw new Error("Not a PE file.");
   const coff = peOffset + 4;
@@ -28,7 +26,6 @@ export function readPeImports(data: Buffer): { machine: number; timestamp: numbe
   const sectionCount = data.readUInt16LE(coff + 2);
   const timestamp = data.readUInt32LE(coff + 4);
   const optionalSize = data.readUInt16LE(coff + 16);
-  const characteristics = data.readUInt16LE(coff + 18);
   const optional = coff + 20;
   const magic = data.readUInt16LE(optional);
   if (magic !== 0x10b && magic !== 0x20b) throw new Error("Unknown PE optional header.");
@@ -62,7 +59,7 @@ export function readPeImports(data: Buffer): { machine: number; timestamp: numbe
       imports.push(readString(toOffset(nameRva)));
     }
   }
-  return { machine, timestamp, characteristics, dllCharacteristics, imports };
+  return { machine, timestamp, dllCharacteristics, imports };
 }
 
 /** 問題の一覧を返す（空なら合格）。読み取れない（切り詰め・破損）場合は例外にする。 */
@@ -71,11 +68,8 @@ export function inspectPe(file: string | Buffer, arch: PeArchitecture): string[]
   const problems: string[] = [];
   if (pe.machine !== peMachines[arch]) problems.push(`Machine 0x${pe.machine.toString(16)} (expected 0x${peMachines[arch].toString(16)})`);
   if (pe.timestamp !== 0) problems.push(`TimeDateStamp ${pe.timestamp} (expected 0)`);
-  let required = DLL_DYNAMIC_BASE | DLL_NX_COMPAT | DLL_TERMINAL_SERVER_AWARE;
-  if (arch !== "ia32") required |= DLL_HIGH_ENTROPY_VA;
+  const required = DLL_DYNAMIC_BASE | DLL_NX_COMPAT | DLL_TERMINAL_SERVER_AWARE | DLL_HIGH_ENTROPY_VA;
   if ((pe.dllCharacteristics & required) !== required) problems.push(`DllCharacteristics 0x${pe.dllCharacteristics.toString(16)} lacks 0x${(required & ~pe.dllCharacteristics).toString(16)}`);
-  if (arch === "ia32" && !(pe.characteristics & IMAGE_FILE_LARGE_ADDRESS_AWARE)) problems.push("LARGE_ADDRESS_AWARE is not set");
-  if (arch === "ia32" && !(pe.dllCharacteristics & DLL_NO_SEH)) problems.push("NO_SEH is not set");
   for (const name of pe.imports) {
     if (!isAllowedImport(name)) problems.push(`unexpected import DLL ${name}`);
   }

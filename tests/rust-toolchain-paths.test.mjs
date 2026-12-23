@@ -7,7 +7,6 @@ import { makeTempDir, removeTempFixture } from "./helpers.mjs";
 const WINDOWS_ONLY = { skip: process.platform !== "win32" ? "installedRustToolchain は Windows 専用の選択処理（他の OS では最初の検査で拒否される）" : false };
 const X64 = "x86_64-pc-windows-gnullvm";
 const ARM64 = "aarch64-pc-windows-gnullvm";
-const IA32 = "i686-pc-windows-gnullvm";
 /** 環境変数を一時的に差し替える（undefined は削除）。同期処理の間だけ有効で、必ず元に戻す。 */
 function withEnvironment(overrides, run) {
     const saved = {};
@@ -103,11 +102,11 @@ describe("installedRustToolchain", () => {
     });
     it("a requested target without a standard library", WINDOWS_ONLY, (t) => {
         const home = rustupHome(t, { [X64]: [X64] });
-        assert.throws(() => withEnvironment({ ...hostEnvironment("AMD64"), RUSTUP_HOME: home }, () => installedRustToolchain([ARM64, IA32])), new RegExp(`${X64}: standard libraries missing for ${ARM64}, ${IA32}$`));
+        assert.throws(() => withEnvironment({ ...hostEnvironment("AMD64"), RUSTUP_HOME: home }, () => installedRustToolchain([ARM64])), new RegExp(`${X64}: standard libraries missing for ${ARM64}$`));
     });
     it("every requested target present", WINDOWS_ONLY, (t) => {
-        const home = rustupHome(t, { [X64]: [X64, ARM64, IA32] });
-        const selected = withEnvironment({ ...hostEnvironment("AMD64"), RUSTUP_HOME: home }, () => installedRustToolchain([ARM64, IA32, X64]));
+        const home = rustupHome(t, { [X64]: [X64, ARM64] });
+        const selected = withEnvironment({ ...hostEnvironment("AMD64"), RUSTUP_HOME: home }, () => installedRustToolchain([ARM64, X64]));
         assert.equal(selected.host, X64);
     });
     it("an ARM64 machine prefers the native toolchain", WINDOWS_ONLY, (t) => {
@@ -121,12 +120,8 @@ describe("installedRustToolchain", () => {
         assert.equal(selected.host, X64);
     });
     it("an x86 machine cannot run the pinned host toolchain", WINDOWS_ONLY, (t) => {
-        const home = rustupHome(t, { [X64]: [X64], [IA32]: [IA32] });
+        const home = rustupHome(t, { [X64]: [X64] });
         assert.throws(() => withEnvironment({ ...hostEnvironment("x86"), RUSTUP_HOME: home }, () => installedRustToolchain()), new Error("Windows x86 cannot run the pinned gnullvm Rust host toolchain; use an x64 or ARM64 machine. No tool was executed."));
-    });
-    it("an x64 machine ignores the i686 toolchain", WINDOWS_ONLY, (t) => {
-        const home = rustupHome(t, { [IA32]: [IA32] });
-        assert.throws(() => withEnvironment({ ...hostEnvironment("AMD64"), RUSTUP_HOME: home }, () => installedRustToolchain()), new RegExp(`${X64}: cargo\\.exe/rustc\\.exe missing$`));
     });
     it("the canonical host is chosen even when the machine has a native toolchain", WINDOWS_ONLY, (t) => {
         const home = rustupHome(t, { [ARM64]: [ARM64], [X64]: [X64] });

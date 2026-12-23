@@ -10,7 +10,7 @@ const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", 
 const USAGE = "Usage: build-windows-helper.mjs [--check]\n";
 
 describe("build-windows-helper command line", () => {
-  for (const [name, args] of [["an unknown option", ["--bogus"]], ["two arguments", ["--check", "--check"]], ["a positional argument", ["x"]]] as const) {
+  for (const [name, args] of [["an unknown option", ["--bogus"]], ["two arguments", ["--check", "--check"]]] as const) {
     it(`${name} prints the usage and fails`, () => {
       const result = run(process.execPath, [SCRIPT, ...args]);
       assert.equal(result.status, 1);

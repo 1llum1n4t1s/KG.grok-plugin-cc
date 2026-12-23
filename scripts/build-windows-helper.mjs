@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -11,7 +11,6 @@ import { inspectPe, findPathLeaks } from "./windows-pe.mjs";
 const root = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const nativeRoot = path.join(root, "plugins/grok/native");
 const targets = [
-    ["ia32", "i686-pc-windows-gnullvm"],
     ["x64", "x86_64-pc-windows-gnullvm"],
     ["arm64", "aarch64-pc-windows-gnullvm"],
 ];
@@ -85,16 +84,12 @@ function main() {
     Object.assign(env, { RUSTC: rustc, RUSTC_WRAPPER: "", RUSTC_WORKSPACE_WRAPPER: "" });
     const artifacts = [];
     for (const [arch, target] of targets) {
-        // 32 ビットは 2 GiB を超えるアドレス空間を使えるよう、リンカーに明示する（MSVC 版の既定と同じ性質）。
-        // lld の MinGW 経路は SafeSEH 表を作れない（mingw のオブジェクトに .sxdata が無く /safeseh は失敗する）ため、
-        // Rust の unwind は DWARF でフレーム SEH を使わない前提で NO_SEH を立て、SEH ハンドラーを持たないことを明示する。
-        const targetFlags = arch === "ia32" ? [...flags, "-C", "link-arg=-Wl,--large-address-aware", "-C", "link-arg=-Wl,--no-seh"] : flags;
         const result = spawnSync(cargo, ["build", "--locked", "--release", "--bin", "grok-windows-helper",
             ...releaseProfile.flatMap((setting) => ["--config", `profile.release.${setting}`]),
             "--manifest-path", path.join(nativeRoot, "Cargo.toml"), "--target", target,
             "--target-dir", targetDir, "--message-format=json-render-diagnostics"], {
             cwd: root,
-            env: { ...env, CARGO_ENCODED_RUSTFLAGS: targetFlags.join("\x1f") },
+            env: { ...env, CARGO_ENCODED_RUSTFLAGS: flags.join("\x1f") },
             encoding: "utf8",
             maxBuffer: 16 * 1024 * 1024,
             windowsHide: true,

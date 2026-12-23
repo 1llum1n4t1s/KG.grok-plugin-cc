@@ -6,7 +6,7 @@
 
 ## 系統需求與安裝
 
-安裝 [Grok Build](https://x.ai/cli)（必須支援 `grok agent stdio`；如有需要請執行 `grok update`），登入或設定其 API 金鑰，並安裝 Git 2.45 或更新版本（或已回移 `--no-lazy-fetch` 的 Git 建置）。在 Windows、macOS 與 Linux 上，請安裝 Bun 1.4.5 或更新版本，或 Node.js 22 或更新版本；兩者皆有時優先使用 Bun。Grok 的使用費用會計入所用的帳號或 API 金鑰。Windows helper 已隨附，無需 Rust 或 MSVC。
+安裝 [Grok Build](https://x.ai/cli)（必須支援 `grok agent stdio`；如有需要請執行 `grok update`），登入或設定其 API 金鑰，並安裝 Git 2.45 或更新版本（或已回移 `--no-lazy-fetch` 的 Git 建置）。在 Windows、macOS 與 Linux 上，請安裝 Bun 1.5.0 或更新版本；不使用 Node.js。Grok 的使用費用會計入所用的帳號或 API 金鑰。Windows helper 已隨附，無需 Rust 或 MSVC。
 
 在 Claude Code 中：
 

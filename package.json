@@ -6,12 +6,9 @@
   "description": "Use Grok Build from Claude Code to review code or delegate tasks.",
   "license": "Apache-2.0",
   "engines": {
-    "node": ">=22.0.0"
+    "bun": ">=1.5.0"
   },
-  "packageManager": "bun@1.4.5",
-  "volta": {
-    "node": "26.15.0"
-  },
+  "packageManager": "bun@1.5.0",
   "scripts": {
     "bump-version": "bun --no-env-file --no-install scripts/bump-version.mjs",
     "check-version": "bun --no-env-file --no-install scripts/bump-version.mjs --check",
@@ -24,6 +21,6 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   }
 }

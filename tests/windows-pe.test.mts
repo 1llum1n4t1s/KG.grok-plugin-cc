@@ -89,7 +89,6 @@ describe("gnullvmCargoEnvironment", () => {
     assert.equal(keys.some((key) => key.endsWith("_runner") || key.endsWith("_rustflags")), false);
     assert.equal(env.CARGO_TARGET_DIR, "C:\\keep");
     assert.equal(env.KEEP, "1");
-    assert.equal(env.CARGO_TARGET_I686_PC_WINDOWS_GNULLVM_LINKER, path.join(llvm, "bin", "i686-w64-mingw32-clang.exe"));
     assert.equal(env.CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER, path.join(llvm, "bin", "x86_64-w64-mingw32-clang.exe"));
     assert.equal(env.CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_LINKER, path.join(llvm, "bin", "aarch64-w64-mingw32-clang.exe"));
     assert.equal(env.PATH, [path.join(llvm, "bin"), path.join(llvm, "x86_64-w64-mingw32", "bin"), "C:\\Windows"].join(path.delimiter));
