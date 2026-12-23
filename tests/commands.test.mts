@@ -60,21 +60,25 @@ test("the plugin exposes exactly the supported commands", () => {
   assert.deepEqual(listCommands(), PUBLIC_WORKFLOWS);
 });
 
-test("both hosts permit Bun and Node on Windows macOS and Linux", () => {
+test("both hosts launch the companion only with Bun 1.5.0 or later", () => {
   for (const name of PUBLIC_WORKFLOWS) {
     const command = read(`commands/${name}.md`);
     assert.match(command, /Bash\(bun:\*\)/);
-    assert.match(command, /Bash\(node:\*\)/);
-    assert.match(command, /Bun 1\.4\.5 or later/i);
-    assert.match(command, /`bun "--config=\$\{CLAUDE_PLUGIN_ROOT\}\/config\/bunfig\.toml" --no-env-file`/);
-    assert.match(command, /Windows, macOS, and Linux/i);
-    assert.match(command, /Node\.js 22 or later/i);
-    assert.match(read(`codex-skills/source-command-${name}/SKILL.md`), /shared runtime contract/i);
+    assert.doesNotMatch(command, /Bash\(node:\*\)/);
+    assert.match(command, /Bun 1\.5\.0 or later/i);
+    assert.match(command, /`bun "--config=\$\{CLAUDE_PLUGIN_ROOT\}\/config\/bunfig\.toml" --no-env-file[ `]/);
+    assert.doesNotMatch(command, /\bnode [<"]/);
+    const codex = read(`codex-skills/source-command-${name}/SKILL.md`);
+    assert.match(codex, /shared runtime contract/i);
+    // Codex の x は起動コマンドを書かず、共通の実行契約だけを参照する。
+    if (name !== "x") assert.match(codex, /`bun "--config=<plugin-root>\/config\/bunfig\.toml" --no-env-file <plugin-root>\/scripts\/grok-companion\.mjs /);
+    assert.doesNotMatch(codex, /\bnode [<"]/);
   }
   for (const name of ["references/codex-runtime.md", "claude-skills/grok-cli-runtime/SKILL.md", "claude-skills/grok-imagine-runtime/SKILL.md", "codex-skills/grok-imagine-runtime/SKILL.md"]) {
     const runtime = read(name);
-    assert.match(runtime, /Windows.*`bun "--config=(?:\$\{CLAUDE_PLUGIN_ROOT\}|<plugin-root>)\/config\/bunfig\.toml" --no-env-file` instead of `node`/i);
-    assert.match(runtime, /Windows, macOS, and Linux.*Bun 1\.4\.5 or later.*Node\.js 22 or later/i);
+    assert.match(runtime, /`bun "--config=(?:\$\{CLAUDE_PLUGIN_ROOT\}|<plugin-root>)\/config\/bunfig\.toml" --no-env-file ["<]/);
+    assert.match(runtime, /Bun 1\.5\.0 or later/);
+    assert.doesNotMatch(runtime, /\bnode [<"]/);
   }
 });
 
@@ -220,7 +224,7 @@ test("responses follow the sender's language dynamically", () => {
 test("imagine copies images only and requires an explicit API billing opt-in", () => {
   const claude = read("commands/imagine.md");
   const codex = read("codex-skills/source-command-imagine/SKILL.md");
-  assert.match(claude, /grok-companion\.mjs" imagine once in the foreground/);
+  assert.match(claude, /grok-companion\.mjs" imagine` once in the foreground/);
   assert.match(claude, /do not pass `--write`/i);
   assert.match(claude, /do not add `--allow-api-billing`/i);
   assert.match(claude, /grok-imagine\//);
@@ -231,16 +235,28 @@ test("imagine copies images only and requires an explicit API billing opt-in", (
   assert.match(codex, /usage-balance-exhausted/);
   // The image model options are forwarded only when the user names a model, and the generation ID is never reused for edits.
   assert.match(claude, /argument-hint:.*--image-model <id>.*--image-edit-model <id>/);
-  assert.match(claude, /only when the user names an image model[\s\S]*never reuse the generation ID for edits/i);
+  assert.match(claude, /only when the user or the calling skill specifies an image model[\s\S]*never reuse the generation ID for edits/i);
   assert.match(codex, /--image-model, and --image-edit-model[\s\S]*never invent an image model ID/i);
   for (const name of ["claude-skills", "codex-skills"]) {
     assert.match(read(`${name}/grok-imagine-runtime/SKILL.md`), /`--image-model <id>`[\s\S]*`--image-edit-model <id>`[\s\S]*only when the user or the workflow specifies an image model[\s\S]*requestedImageModel/);
   }
 });
 
+test("models may invoke every Claude command, only on the user's or their skill's request", () => {
+  for (const name of PUBLIC_WORKFLOWS) {
+    const command = read(`commands/${name}.md`);
+    assert.doesNotMatch(command, /disable-model-invocation/, name);
+    assert.match(command, /^description: .*Use only when the user, or a skill the user started, asks for /m, name);
+  }
+  assert.match(read("commands/rescue.md"), /an edit counts as requested only if the user asked for that change/i);
+  const imagine = read("commands/imagine.md");
+  assert.match(imagine, /skill or model that passes it without that acceptance is not consent/i);
+  assert.match(imagine, /`--json`[\s\S]*`images\[\]\.saved`[\s\S]*`--cwd <path>`[\s\S]*reference image/);
+});
+
 test("the Claude imagine helper keeps the command contract for model-driven callers", () => {
   const helper = read("claude-skills/grok-imagine-runtime/SKILL.md");
-  assert.match(helper, /grok-companion\.mjs" imagine once in the foreground/i);
+  assert.match(helper, /grok-companion\.mjs" imagine` once in the foreground/i);
   assert.match(helper, /at least 600000 ms/i);
   assert.match(helper, /options before the description, then `--`/i);
   assert.match(helper, /multiline text.*--prompt-file/i);
@@ -265,7 +281,7 @@ test("the Codex imagine helper is model-invoked and keeps the command contract",
   assert.doesNotMatch(helper, /disable-model-invocation|user-invocable/);
   assert.match(helper, /\(\.\.\/\.\.\/references\/codex-runtime\.md\)/);
   assert.ok(fs.existsSync(path.join(PLUGIN_ROOT, "references", "codex-runtime.md")));
-  assert.match(helper, /grok-companion\.mjs imagine --json once in the foreground/i);
+  assert.match(helper, /grok-companion\.mjs imagine --json` once in the foreground/i);
   assert.match(helper, /at least 600 seconds/i);
   assert.match(helper, /options before the description, then `--`/i);
   assert.match(helper, /multiline text.*--prompt-file/i);
@@ -290,7 +306,7 @@ test("Claude task entries return stderr diagnostics such as the unapplied effort
 test("rescue forwards one concrete task and grants write access only on request", () => {
   const rescue = read("commands/rescue.md");
   assert.match(rescue, /require a concrete task/i);
-  assert.match(rescue, /grok-companion\.mjs" task once in the foreground/i);
+  assert.match(rescue, /grok-companion\.mjs" task` once in the foreground/i);
   assert.match(rescue, /use --write for requested edits; omit it for read-only work/i);
   // Codex 実行契約と同じく、複数行の依頼は --prompt-file で渡す（AGENTS.md）。
   for (const entry of [rescue, read("claude-skills/grok-cli-runtime/SKILL.md"), read("commands/x.md")]) {
@@ -302,10 +318,10 @@ test("rescue forwards one concrete task and grants write access only on request"
 test("setup entries run the helper and follow its guidance without installing automatically", () => {
   const claude = read("commands/setup.md");
   const codex = read("codex-skills/source-command-setup/SKILL.md");
-  assert.match(claude, /node .*scripts\/grok-companion\.mjs" setup/);
+  assert.match(claude, /bun .*scripts\/grok-companion\.mjs" setup/);
   assert.match(claude, /follow the helper.s install and login guidance/i);
   assert.match(claude, /do not install or authenticate automatically/i);
-  assert.match(codex, /node <plugin-root>\/scripts\/grok-companion\.mjs setup --json/);
+  assert.match(codex, /bun .*<plugin-root>\/scripts\/grok-companion\.mjs setup --json/);
   assert.match(codex, /install guidance from the helper/i);
   assert.match(codex, /preserve its login guidance/i);
   assert.match(codex, /do not install or authenticate automatically/i);
@@ -314,23 +330,6 @@ test("setup entries run the helper and follow its guidance without installing au
 test("automatic lifecycle and review-gate hooks are absent", () => {
   const hooks = JSON.parse(read("hooks/hooks.json"));
   assert.deepEqual(hooks.hooks, {});
-});
-
-test("plugin and marketplace manifests agree on name and version", () => {
-  const plugin = JSON.parse(read(".claude-plugin/plugin.json"));
-  const codexPlugin = JSON.parse(read(".codex-plugin/plugin.json"));
-  const marketplace = JSON.parse(fs.readFileSync(path.join(ROOT, ".claude-plugin", "marketplace.json"), "utf8"));
-  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
-
-  assert.equal(plugin.name, "grok");
-  assert.equal(codexPlugin.name, plugin.name);
-  assert.equal(codexPlugin.version, plugin.version);
-  assert.equal(codexPlugin.skills, "./codex-skills/");
-  assert.equal(marketplace.plugins[0].name, "grok");
-  assert.equal(marketplace.plugins[0].source, "./plugins/grok");
-  assert.equal(marketplace.plugins[0].version, plugin.version);
-  assert.equal(marketplace.metadata.version, plugin.version);
-  assert.equal(pkg.version, plugin.version);
 });
 
 // コミュニティマーケットプレイスに出す以上、掲載カードに出る情報は
@@ -342,6 +341,11 @@ test("all manifests carry the metadata a marketplace listing needs", () => {
   const marketplace = JSON.parse(fs.readFileSync(path.join(ROOT, ".claude-plugin", "marketplace.json"), "utf8"));
   const entry = marketplace.plugins[0];
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+
+  assert.equal(plugin.name, "grok");
+  assert.equal(codexPlugin.name, plugin.name);
+  assert.equal(entry.name, "grok");
+  assert.equal(entry.source, "./plugins/grok");
 
   for (const manifest of [plugin, codexPlugin, entry]) {
     assert.equal(manifest.license, "Apache-2.0");
@@ -433,7 +437,7 @@ test("every Bun launch instruction pins the bundled bunfig", () => {
   for (const file of files) assert.doesNotMatch(read(file), /`bun --no-env-file/, file);
 });
 
-test("the bundled bunfig keeps the working directory's preload from running", { skip: !process.versions.bun }, (t) => {
+test("the bundled bunfig keeps the working directory's preload from running", (t) => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "grok-bunfig-"));
   t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
   fs.writeFileSync(path.join(repo, "bunfig.toml"), 'preload = ["./pre.mjs"]\n');

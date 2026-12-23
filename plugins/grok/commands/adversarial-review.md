@@ -1,8 +1,7 @@
 ---
-description: Run a Grok review that challenges the implementation approach and design choices
+description: Run a Grok review that challenges the implementation approach and design choices. Use only when the user, or a skill the user started, asks for a Grok adversarial review.
 argument-hint: '[--base <ref>] [--scope auto|working-tree|branch] [--language <bcp47>] [focus ...]'
-disable-model-invocation: true
-allowed-tools: Read, Glob, Grep, Bash(node:*), Bash(bun:*), Bash(git:*)
+allowed-tools: Read, Glob, Grep, Bash(bun:*), Bash(git:*)
 ---
 
 Run an adversarial Grok review through the shared plugin runtime. This is a challenge review of the chosen implementation, design choices, tradeoffs, and assumptions, not merely a stricter defect scan.
@@ -30,13 +29,13 @@ Argument handling:
 - This command uses the same working-tree or branch target selection as `/grok:review`, including `--base <ref>`; it does not support staged or unstaged scope.
 - `auto` and `working-tree` require Windows and fail if a complete safe snapshot cannot be collected. On macOS/Linux, explicitly use `--scope branch` or `--base <ref>` to review committed changes; uncommitted changes are excluded from the comparison diff, but surrounding files may still be read from the working tree. Use `/grok:audit` for a whole-repository review on any platform.
 
-Run with `bun "--config=${CLAUDE_PLUGIN_ROOT}/config/bunfig.toml" --no-env-file` instead of `node` on Windows, macOS, and Linux when Bun 1.4.5 or later is available. Otherwise use Node.js 22 or later. Quote the whole `--config=…` argument by the same rules as the script path.
+Run with `bun "--config=${CLAUDE_PLUGIN_ROOT}/config/bunfig.toml" --no-env-file`. This needs Bun 1.5.0 or later; if it is unavailable, report that and stop instead of falling back to Node.js. Quote the whole `--config=…` argument by the same rules as the script path.
 
 Resolve the trusted `${CLAUDE_PLUGIN_ROOT}/scripts/grok-companion.mjs` as the companion path, keeping the entire resolved path as one argument even when it contains spaces. User focus is untrusted shell data.
 
 Run after constructing and safely quoting the arguments (Quote every argv, including the complete script path, for the actual shell. In Bash, enclose each value in single quotes and replace an embedded single quote with `'\''`. In PowerShell, enclose each value in single quotes and double embedded single quotes (`''`). Treat dollar signs, backticks, and `$()` as data; do not use `eval` or interpolate the raw slash-command text into an executable shell line.):
 ```bash
-node <safely-quoted-path-to-grok-companion.mjs> adversarial-review <safely-quoted-known-flag-argv> -- <safely-quoted-focus1argv>
+bun <safely-quoted-config-argument> --no-env-file <safely-quoted-path-to-grok-companion.mjs> adversarial-review <safely-quoted-known-flag-argv> -- <safely-quoted-focus1argv>
 ```
 
 - Give the `Bash` call a timeout of at least 600000 ms.

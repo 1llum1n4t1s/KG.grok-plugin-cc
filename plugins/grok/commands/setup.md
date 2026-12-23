@@ -1,9 +1,8 @@
 ---
-description: Check Grok Build installation and authentication
-disable-model-invocation: true
-allowed-tools: Bash(node:*), Bash(bun:*)
+description: Check Grok Build installation and authentication. Use only when the user, or a skill the user started, asks for this check, or when another Grok command reports a setup problem.
+allowed-tools: Bash(bun:*)
 ---
 
-Run node "${CLAUDE_PLUGIN_ROOT}/scripts/grok-companion.mjs" setup and report all checks faithfully. On Windows, macOS, and Linux use `bun "--config=${CLAUDE_PLUGIN_ROOT}/config/bunfig.toml" --no-env-file` instead of `node` when Bun 1.4.5 or later is available; otherwise use Node.js 22 or later. Follow the helper’s install and login guidance; do not install or authenticate automatically.
+Run `bun "--config=${CLAUDE_PLUGIN_ROOT}/config/bunfig.toml" --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/grok-companion.mjs" setup` and report all checks faithfully. This needs Bun 1.5.0 or later; if it is unavailable, report that and stop instead of falling back to Node.js. Follow the helper’s install and login guidance; do not install or authenticate automatically.
 
 Run in the user’s repository, allowing at least 600000 ms for a task. Report failure or timeout without claiming completion.

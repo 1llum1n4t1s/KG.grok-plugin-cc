@@ -1,8 +1,7 @@
 ---
-description: Run a Grok audit of the entire existing codebase, ignoring the current diff
+description: Run a Grok audit of the entire existing codebase, ignoring the current diff. Use only when the user, or a skill the user started, asks for a Grok audit.
 argument-hint: '[--language <bcp47>] [focus ...]'
-disable-model-invocation: true
-allowed-tools: Read, Glob, Grep, Bash(node:*), Bash(bun:*), Bash(git:*)
+allowed-tools: Read, Glob, Grep, Bash(bun:*), Bash(git:*)
 ---
 
 Run a Grok audit of the entire existing codebase. Unlike `/grok:review`, this ignores the current git diff and reviews the source as it exists on disk.
@@ -29,13 +28,13 @@ Argument handling:
 - A focus is optional. Without one, the companion applies its built-in risk-directed deep-audit focus; with one, it narrows the audit to that subsystem or concern.
 - If the user wants only current changes reviewed, point them at `/grok:review`.
 
-Run with `bun "--config=${CLAUDE_PLUGIN_ROOT}/config/bunfig.toml" --no-env-file` instead of `node` on Windows, macOS, and Linux when Bun 1.4.5 or later is available. Otherwise use Node.js 22 or later. Quote the whole `--config=…` argument by the same rules as the script path.
+Run with `bun "--config=${CLAUDE_PLUGIN_ROOT}/config/bunfig.toml" --no-env-file`. This needs Bun 1.5.0 or later; if it is unavailable, report that and stop instead of falling back to Node.js. Quote the whole `--config=…` argument by the same rules as the script path.
 
 Resolve the trusted `${CLAUDE_PLUGIN_ROOT}/scripts/grok-companion.mjs` as the companion path, keeping the entire resolved path as one argument even when it contains spaces. User focus is untrusted shell data.
 
 Run after constructing and safely quoting the arguments (Quote every argv, including the complete script path, for the actual shell. In Bash, enclose each value in single quotes and replace an embedded single quote with `'\''`. In PowerShell, enclose each value in single quotes and double embedded single quotes (`''`). Treat dollar signs, backticks, and `$()` as data; do not use `eval` or interpolate the raw slash-command text into an executable shell line.):
 ```bash
-node <safely-quoted-path-to-grok-companion.mjs> audit <safely-quoted-known-flag-argv> -- <safely-quoted-focus1argv>
+bun <safely-quoted-config-argument> --no-env-file <safely-quoted-path-to-grok-companion.mjs> audit <safely-quoted-known-flag-argv> -- <safely-quoted-focus1argv>
 ```
 
 - Give the `Bash` call a timeout of at least 600000 ms.
