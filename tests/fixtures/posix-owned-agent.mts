@@ -24,7 +24,7 @@ if (process.argv.includes("--grandchild")) {
     if (message.method !== "initialize") return;
     if (process.env.POSIX_OWNED_MODE === "handshake") return;
     if (["remaining", "natural"].includes(process.env.POSIX_OWNED_MODE)) {
-      const child = spawn(process.execPath, [...("bun" in process.versions ? ["--no-env-file"] : []), process.argv[1], "--grandchild"], {
+      const child = spawn(process.execPath, ["--no-env-file", process.argv[1], "--grandchild"], {
         env: process.env, stdio: ["ignore", "ignore", "inherit", "ipc"],
         // Windows E2E は libuv 自身の Job を使わず supervisor の所有を検証する。
         detached: process.platform === "win32" && process.env.WINDOWS_OWNED_DETACHED_DESCENDANT === "1"

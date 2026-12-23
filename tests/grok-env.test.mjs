@@ -15,7 +15,7 @@ test("injected Grok environment is used for preflight, authentication and model 
     const originalSpawn = childProcess.spawn, owned = [];
     const observedSpawn = function (command, args, options) {
         const child = originalSpawn.apply(this, arguments);
-        const directArgs = process.versions.bun ? (args?.[0]?.startsWith("--config=") && args[1] === "--no-env-file" ? args.slice(2) : null) : args;
+        const directArgs = args?.[0]?.startsWith("--config=") && args[1] === "--no-env-file" ? args.slice(2) : null;
         if (process.platform === "linux" && command === process.execPath && directArgs?.length === 4 && directArgs[0]?.endsWith("posix-agent-supervisor.mjs") &&
             directArgs[1] === fake.env.GROK_BIN && directArgs[2] === "agent" && directArgs[3] === "stdio" && options?.env?.FAKE_GROK_STATE === fake.env.FAKE_GROK_STATE) {
             const record = { child, identity: null, closed: false, error: null };

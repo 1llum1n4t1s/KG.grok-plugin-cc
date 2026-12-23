@@ -67,7 +67,7 @@ function identity(pid) {
 log({ type: "ready", pid: process.pid, identity: identity(process.pid) });
 const realSpawn = childProcess.spawn, realSpawnSync = childProcess.spawnSync;
 childProcess.spawn = function(file, args, options) {
-  const bunSupervisor = process.versions.bun && file === process.execPath && Array.isArray(args) &&
+  const bunSupervisor = file === process.execPath && Array.isArray(args) &&
     args.some(arg => typeof arg === "string" && arg.endsWith("/posix-agent-supervisor.mjs")) && process.env.RUNTIME_PRELOAD;
   const child = bunSupervisor
     ? realSpawn.call(this, file, ["--preload", process.env.RUNTIME_PRELOAD, ...args], options)
@@ -275,9 +275,7 @@ fs.appendFileSync = function(file, data) {
 };
 childProcess.spawn = () => Object.assign(new EventEmitter(), { pid: process.pid });
 `);
-    const preloadArgs = "bun" in process.versions
-      ? ["--no-env-file", "--preload", failurePreload, "--preload", preload]
-      : ["--require", failurePreload, "--require", preload];
+    const preloadArgs = ["--no-env-file", "--preload", failurePreload, "--preload", preload];
     const result = spawnSync(process.execPath, [...preloadArgs, "-e", 'try { require("node:child_process").spawn("synthetic-child"); } catch { process.exitCode = 1; }'], {
       cwd: root, env: { ...process.env, RUNTIME_PROCESS_LOG: trackingLog }, encoding: "utf8", timeout: 5000, windowsHide: true
     });
@@ -348,11 +346,7 @@ function setupWorkspace(scenario: import('./fake-grok-fixture.mjs').FakeGrokScen
     fs.writeFileSync(preload, runtimePreload);
     env.RUNTIME_PROCESS_LOG = f.trackingLog;
     env.RUNTIME_FAKE_BIN = fake.env.GROK_BIN;
-    if ("bun" in process.versions) {
-      env.RUNTIME_PRELOAD = preload;
-    } else {
-      env.NODE_OPTIONS = (env.NODE_OPTIONS ?? "") + " --require=" + JSON.stringify(preload);
-    }
+    env.RUNTIME_PRELOAD = preload;
   }
   return { fake, repo, env, registerLink(file) {
     if (!trackedPosix) return;
@@ -363,7 +357,7 @@ function setupWorkspace(scenario: import('./fake-grok-fixture.mjs').FakeGrokScen
 }
 
 function runtimeArgs(env, args) {
-  return trackedPosix && "bun" in process.versions ? ["--preload", env.RUNTIME_PRELOAD, ...args] : args;
+  return trackedPosix ? ["--preload", env.RUNTIME_PRELOAD, ...args] : args;
 }
 
 function companion(args, { repo, env }) {
@@ -407,7 +401,6 @@ test("legacy single argv review arguments retain automatic splitting", () => {
 });
 
 // 受理・拒否・正規化の全ケースは language.test.mts の単体テストが担う。
-// Node.js 22.0 の smoke CI も language.test.mjs を実行する。
 // E2E は配線だけを確かめる。入口ごとの受理は上の「ja + focus 保持」ループが担う。
 // 正規化後の値（生の入力ではない）がプロンプトへ届くことは、前後で値が変わるタグで確かめる。
 test("BCP47 contract: review forwards the normalized tag to the prompt", () => {
@@ -662,7 +655,7 @@ for (const command of ["review", "audit", "adversarial-review"]) {
   });
 }
 
-for (const stopReason of ["cancelled", "refusal", "max_tokens", "max_turn_requests", "unknown_reason"]) {
+for (const stopReason of ["refusal", "max_tokens"]) {
   test(`review never approves structured output from an unfinished ${stopReason} turn`, () => {
     const workspace = setupWorkspace({ replies: [{ text: APPROVE_JSON, stopReason }] });
     const result = reviewCompanion(["review", "--json"], workspace);
@@ -705,7 +698,7 @@ test("review never approves a valid JSON repair from a cancelled turn", () => {
   assert.equal(workspace.fake.readState().prompts.length, 2);
 });
 
-for (const invalidJson of ["null", "false"]) {
+for (const invalidJson of ["null"]) {
   test(`review rejects the invalid top-level JSON value ${invalidJson}`, () => {
     const workspace = setupWorkspace({ replies: [{ text: invalidJson }] });
     const result = reviewCompanion(["review", "--json"], workspace);

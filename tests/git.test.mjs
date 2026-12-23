@@ -41,18 +41,6 @@ function workingTreeValue(operation) {
     assert.throws(operation, /Review incomplete/);
     return null;
 }
-test("resolveReviewTarget prefers working tree when repo is dirty on Windows; fails closed elsewhere", (t) => {
-    const cwd = makeTempDir();
-    registerFixtureCleanup(t, cwd);
-    initGitRepo(cwd);
-    fs.writeFileSync(path.join(cwd, "app.js"), "console.log('v1');\n");
-    run("git", ["add", "app.js"], { cwd });
-    run("git", ["commit", "-m", "init"], { cwd });
-    fs.writeFileSync(path.join(cwd, "app.js"), "console.log('v2');\n");
-    const target = workingTreeValue(() => resolveReviewTarget(cwd, {}));
-    if (target)
-        assert.equal(target.mode, "working-tree");
-});
 test("resolveReviewTarget falls back to branch diff when repo is clean on Windows; fails closed elsewhere", (t) => {
     const cwd = makeTempDir();
     registerFixtureCleanup(t, cwd);
@@ -248,17 +236,6 @@ test("collectReviewContext fails closed instead of crashing on an untracked brok
     }
     const target = resolveReviewTarget(cwd, { scope: "working-tree" });
     assert.throws(() => collectReviewContext(cwd, target), /Review incomplete/);
-});
-test("collectReviewContext fails closed instead of falling back to lightweight context for an oversized working-tree diff", (t) => {
-    const cwd = makeTempDir();
-    registerFixtureCleanup(t, cwd);
-    initGitRepo(cwd);
-    fs.writeFileSync(path.join(cwd, "app.js"), "export const value = 'v1';\n");
-    run("git", ["add", "app.js"], { cwd });
-    run("git", ["commit", "-m", "init"], { cwd });
-    fs.writeFileSync(path.join(cwd, "app.js"), `export const value = '${"x".repeat(512)}';\n`);
-    const target = resolveReviewTarget(cwd, { scope: "working-tree" });
-    assert.throws(() => collectReviewContext(cwd, target, { maxInlineDiffBytes: 128 }), /Review incomplete/);
 });
 test("collectReviewContext includes complete tracked and untracked working tree evidence on Windows; fails closed elsewhere", (t) => {
     const cwd = makeTempDir();

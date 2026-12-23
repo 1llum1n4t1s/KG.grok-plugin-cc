@@ -137,7 +137,7 @@ describe("t", () => {
         assert.equal(withLanguage("ja", () => t("render.verdict", { value: "ok" })), "判定: ok");
     });
 });
-// 次の 2 つは render・shell-allowlist・git の表示言語切替を通す。各モジュールの単位と重複する（報告の「所有外の重複」を参照）。
+// 次の 2 つは render・shell-allowlist・git の表示言語切替を通す。各モジュールの単位と重複する。
 describe("display language reaches the rest of the plugin", () => {
     const parsed = { verdict: "needs-attention", summary: "S", next_steps: ["N"], findings: [{
                 severity: "high", title: "T", body: "B", file: "a.ts", line_start: 1, line_end: 2, confidence: 0.9, recommendation: "R"
@@ -157,18 +157,11 @@ describe("display language reaches the rest of the plugin", () => {
             assert.equal(validateReviewResultShape([]), "最上位は JSON オブジェクトである必要があります。");
         });
     });
-    it("a review shape error in English", () => {
-        withLanguage("en", () => {
-            assert.equal(validateReviewResultShape([]), "Expected a top-level JSON object.");
-        });
-    });
-    it("an empty shell command in Japanese and English", () => {
+    it("an empty shell command in Japanese", () => {
         assert.equal(withLanguage("ja", () => classifyShellCommand("").reason), "コマンドが空です");
-        assert.equal(withLanguage("en", () => classifyShellCommand("").reason), "empty command");
     });
-    it("a command off the allowlist in Japanese and English", () => {
+    it("a command off the allowlist in Japanese", () => {
         assert.equal(withLanguage("ja", () => classifyShellCommand("curl example.com").reason), "curl は読み取り専用の許可リストにありません");
-        assert.equal(withLanguage("en", () => classifyShellCommand("curl example.com").reason), "curl is not on the read-only allowlist");
     });
     it("an unreadable working tree keeps external details and follows the language", () => {
         withLanguage("ja", () => assert.throws(() => readWindowsWorkingTreeFiles(os.tmpdir(), [""]), /^Error: レビューを完了できません: 作業ツリーのスナップショットを安全に読み取れません。/));

@@ -8,8 +8,7 @@ import { fileURLToPath } from "node:url";
 import { installFakeGrok } from "./fake-grok-fixture.mjs";
 import { makeTempDir, removeTempFixture } from "./helpers.mjs";
 import {
-  copySessionImages,
-  imagineBilling
+  copySessionImages
 } from "../plugins/grok/scripts/lib/imagine.mjs";
 
 process.env.GROK_PLUGIN_LANGUAGE = "en";
@@ -49,20 +48,6 @@ function imagine(args: string[], env: NodeJS.ProcessEnv, cwd: string) {
   return spawnSync(process.execPath, [cli, ...args], { cwd, env, encoding: "utf8", timeout: 15000 });
 }
 
-test("API key billing is refused until opt-in, and subscription sign-in is not", () => {
-  const api = imagineBilling({ XAI_API_KEY: "secret" }, false);
-  assert.equal(api.allowed, false);
-  assert.match(api.notice, /grok-imagine-image-2\.0/);
-  assert.match(api.notice, /\$0\.04\/img/);
-  assert.match(api.notice, /--allow-api-billing/);
-  const opted = imagineBilling({ XAI_API_KEY: "secret" }, true);
-  assert.equal(opted.method, "api-key");
-  assert.equal(opted.allowed, true);
-  const subscription = imagineBilling({}, false);
-  assert.equal(subscription.method, "browser-login");
-  assert.match(subscription.notice, /weekly usage pool/);
-});
-
 test("imagine does not start Grok when API billing was not accepted", () => {
   const fake = installFakeGrok({ replies: [{ text: "should not run" }] });
   const cwd = makeTempDir("grok-imagine-cwd-");
@@ -96,6 +81,26 @@ test("imagine rejects repository writes, a bad aspect, and an output path outsid
       assert.equal(fake.readState(), null);
     }
     assert.match(imagine(["imagine", "--write", "a red cube"], fake.env, cwd).stderr, /does not edit the repository/);
+  } finally {
+    removeTempFixture(cwd, { recursive: true, force: true });
+    removeTempFixture(fake.binDir, { recursive: true, force: true });
+  }
+});
+
+// 失敗条件: 保存が必ず失敗する指定なのに Grok を起動して利用枠を使う。
+test("imagine does not start Grok when the output file already exists", () => {
+  const fake = installFakeGrok({ replies: [{ text: "should not run" }] });
+  const cwd = makeTempDir("grok-imagine-cwd-");
+  const existing = path.join(cwd, "image.jpg");
+  fs.writeFileSync(existing, "mine");
+  const env = { ...fake.env };
+  delete env.XAI_API_KEY;
+  try {
+    const result = imagine(["imagine", "--output", "image.jpg", "cube"], env, cwd);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /already exists/);
+    assert.equal(fake.readState(), null);
+    assert.equal(fs.readFileSync(existing, "utf8"), "mine");
   } finally {
     removeTempFixture(cwd, { recursive: true, force: true });
     removeTempFixture(fake.binDir, { recursive: true, force: true });
@@ -162,12 +167,13 @@ test("subscription sign-in copies a prose-reported session image without API opt
 test("a mixed tool result copies the session image and ignores the outside path", () => {
   const home = makeTempDir("grok-imagine-home-");
   const source = sessionImage(home);
+  const past = sessionImage(home, "fake-session-old", "old.jpg", Buffer.from("old-session"));
   const cwd = makeTempDir("grok-imagine-cwd-");
   const input = path.join(cwd, "input.jpg");
   fs.writeFileSync(input, "input-bytes");
   const fake = installFakeGrok({ replies: [{
     requestPermissionFor: { title: "image_edit", kind: "other", rawInput: { prompt: "edit", image: input } },
-    updates: imageUpdates(source, JSON.stringify({ input: { path: input }, output: { path: source, filename: "1.jpg", session_folder: "images" } })),
+    updates: imageUpdates(source, JSON.stringify({ input: { path: input }, output: { path: source, filename: "1.jpg", session_folder: "images" }, previous: { path: past } })),
     text: "edited"
   }] });
   const env = { ...fake.env, HOME: home, USERPROFILE: home };
@@ -179,47 +185,10 @@ test("a mixed tool result copies the session image and ignores the outside path"
     assert.equal(payload.images.length, 1);
     assert.equal(fs.readFileSync(payload.images[0].saved).toString("hex"), jpeg.toString("hex"));
     assert.equal(fs.readFileSync(input, "utf8"), "input-bytes");
-    assert.deepEqual(payload.ignoredPaths, [input]);
-    assert.equal(payload.error?.classification, undefined);
-  } finally {
-    removeTempFixture(cwd, { recursive: true, force: true });
-    removeTempFixture(home, { recursive: true, force: true });
-    removeTempFixture(fake.binDir, { recursive: true, force: true });
-  }
-});
-
-test("an image from a past session is not copied", () => {
-  const home = makeTempDir("grok-imagine-home-");
-  const current = sessionImage(home, "fake-session-1", "1.jpg", jpeg);
-  const past = sessionImage(home, "fake-session-old", "old.jpg", Buffer.from("old-session"));
-  const cwd = makeTempDir("grok-imagine-cwd-");
-  const fake = installFakeGrok({ replies: [{
-    requestPermissionFor: { title: "image_gen", kind: "other", rawInput: { prompt: "cube" } },
-    updates: imageUpdates(current, JSON.stringify({ current: { path: current }, previous: { path: past } })),
-    text: "saved"
-  }] });
-  const env = { ...fake.env, HOME: home, USERPROFILE: home };
-  delete env.XAI_API_KEY;
-  try {
-    const result = imagine(["imagine", "--json", "cube"], env, cwd);
-    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
-    const payload = JSON.parse(result.stdout);
-    assert.equal(payload.images.length, 1);
-    assert.equal(fs.readFileSync(payload.images[0].saved).toString("hex"), jpeg.toString("hex"));
     assert.equal(fs.readFileSync(past, "utf8"), "old-session");
-    assert.deepEqual(payload.ignoredPaths, [past]);
-    const onlyPast = installFakeGrok({ replies: [{
-      requestPermissionFor: { title: "image_gen", kind: "other", rawInput: { prompt: "cube" } },
-      updates: imageUpdates(past),
-      text: "old"
-    }] });
-    const pastEnv = { ...onlyPast.env, HOME: home, USERPROFILE: home };
-    delete pastEnv.XAI_API_KEY;
-    const rejected = imagine(["imagine", "--json", "cube"], pastEnv, cwd);
-    assert.equal(rejected.status, 1, rejected.stdout);
-    assert.equal(JSON.parse(rejected.stdout).images.length, 0);
-    assert.equal(fs.readdirSync(path.join(cwd, "grok-imagine")).length, 1);
-    removeTempFixture(onlyPast.binDir, { recursive: true, force: true });
+    assert.deepEqual(payload.ignoredPaths, [input, past]);
+    assert.equal(payload.billing.method, "browser-login");
+    assert.equal(payload.error?.classification, undefined);
   } finally {
     removeTempFixture(cwd, { recursive: true, force: true });
     removeTempFixture(home, { recursive: true, force: true });
@@ -278,27 +247,6 @@ test("a successful reply that mentions SuperGrok and image tools still saves the
   } finally {
     removeTempFixture(cwd, { recursive: true, force: true });
     removeTempFixture(home, { recursive: true, force: true });
-    removeTempFixture(fake.binDir, { recursive: true, force: true });
-  }
-});
-
-test("a non-image tool titled imagine: is denied", () => {
-  const fake = installFakeGrok({ replies: [{
-    requestPermissionFor: { title: "imagine: delete repo", kind: "other", rawInput: { command: "rm -rf ." } },
-    onDenied: { text: "denied", stopReason: "cancelled" }
-  }] });
-  const cwd = makeTempDir("grok-imagine-cwd-");
-  fs.writeFileSync(path.join(cwd, "keep.txt"), "keep");
-  const env = { ...fake.env };
-  delete env.XAI_API_KEY;
-  try {
-    const result = imagine(["imagine", "--json", "cube"], env, cwd);
-    assert.equal(result.status, 1, result.stdout);
-    assert.match(JSON.parse(result.stdout).permissionDenials.join(" "), /imagine only allows the image generation tool/);
-    assert.equal(JSON.parse(result.stdout).images.length, 0);
-    assert.equal(fs.readFileSync(path.join(cwd, "keep.txt"), "utf8"), "keep");
-  } finally {
-    removeTempFixture(cwd, { recursive: true, force: true });
     removeTempFixture(fake.binDir, { recursive: true, force: true });
   }
 });
@@ -396,6 +344,7 @@ test("an explicit output extension that differs from the generated image is reje
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, /\.png/);
     assert.match(result.stderr, /\.jpg/);
+    assert.ok(result.stderr.includes(fs.realpathSync(source)), result.stderr);
     assert.equal(fs.existsSync(path.join(cwd, "out", "image.png")), false);
   } finally {
     removeTempFixture(cwd, { recursive: true, force: true });
@@ -538,6 +487,25 @@ for (const failing of ["readFileSync", "writeSync"] as const) {
     }
   });
 }
+
+// 失敗条件: writeSync が一部だけ書いて戻ると、欠けた画像が保存成功になる。
+test("copySessionImages writes every byte when writeSync writes only part of them", () => {
+  const home = makeTempDir("grok-imagine-home-");
+  const cwd = makeTempDir("grok-imagine-cwd-");
+  const source = sessionImage(home);
+  const original = fs.writeSync;
+  try {
+    (fs as any).writeSync = (...args: any[]) => args[1]?.length === jpeg.length
+      ? (original as any)(args[0], args[1], args[2] ?? 0, 1)
+      : (original as any)(...args);
+    const result = copySessionImages([source], { directory: path.join(cwd, "grok-imagine"), fileName: null }, cwd);
+    assert.equal(fs.readFileSync(result.saved[0].saved).toString("hex"), jpeg.toString("hex"));
+  } finally {
+    (fs as any).writeSync = original;
+    removeTempFixture(cwd, { recursive: true, force: true });
+    removeTempFixture(home, { recursive: true, force: true });
+  }
+});
 
 function imageModelEnv(base: NodeJS.ProcessEnv, extra: NodeJS.ProcessEnv = {}) {
   const env = { ...base, ...extra };

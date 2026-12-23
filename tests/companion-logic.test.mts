@@ -1,9 +1,11 @@
 process.env.GROK_PLUGIN_LANGUAGE = "en";
 
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { GROK_INSTALL_COMMANDS } from "../plugins/grok/scripts/lib/grok.mjs";
+import { GROK_INSTALL_COMMANDS, grokMissingMessage } from "../plugins/grok/scripts/lib/grok.mjs";
 import { errorDiagnostic, imagineEntitlementDiagnostic, imagineFinalDiagnostic, parseCompanionArgs, setupGuidance, setupOutput, turnDiagnosticLines } from "../plugins/grok/scripts/lib/companion-logic.mjs";
 
 const VALUES = ["cwd", "model", "language"];
@@ -37,6 +39,24 @@ test("parseCompanionArgs: 複数引数はそのまま解釈する", () => {
   const { options, positionals } = parse(["--json", "a b", "c"]);
   assert.equal(options.json, true);
   assert.deepEqual(positionals, ["a b", "c"]);
+});
+
+for (const [argv, help] of [
+  [["--help"], true], [["-h"], true], [["--json", "--help"], true], [["--json --help"], true], [["--model", "fast", "-h"], true],
+  [["--", "--help"], false], [["--json", "--", "-h"], false], [["--help", "me"], false], [["--help me"], false], [["fix", "--help"], false],
+  [["--language", "--help"], false], [[], false]
+] as [string[], boolean][]) {
+  test(`parseCompanionArgs: ヘルプの要求か ${JSON.stringify(argv)}`, () => assert.equal(parse(argv).help, help));
+}
+
+test("ヘルプの要求は Grok を起動せず使い方を出す", () => {
+  const cli = fileURLToPath(new URL("../plugins/grok/scripts/grok-companion.mjs", import.meta.url));
+  for (const command of ["setup", "review", "adversarial-review", "audit", "task", "imagine"]) {
+    const result = spawnSync(process.execPath, ["--no-env-file", cli, command, "--help"], { encoding: "utf8", env: { ...process.env, GROK_PLUGIN_LANGUAGE: "en", PATH: "", Path: "" } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /^Usage: grok-companion/);
+    assert.equal(result.stderr, "");
+  }
 });
 
 test("setupGuidance: 対象外は null", () => {
@@ -89,6 +109,20 @@ test("setupOutput: 詳細が無ければ reason を使う", () => {
   assert.equal(setupOutput({ authenticated: false, reason: "boom" }, false, "linux").text, "Grok setup check failed: boom.");
 });
 
+test("grokMissingMessage: 読める詳細だけを案内の後ろへ足す", () => {
+  const message = (detail: string) => grokMissingMessage({ reason: "not-installed", detail });
+  const base = message("not found");
+  for (const detail of ["grok was not found on PATH", "\ufffd\ufffd"]) assert.equal(message(detail), base);
+  for (const detail of ["'x' is not recognized as an internal or external command,", "'x' は、内部コマンドまたは外部コマンドとして認識されていません。"]) {
+    assert.equal(message(detail), `${base}\n${detail}`);
+  }
+});
+
+test("setupOutput: 未導入の詳細は reason に添える", () => {
+  const out = setupOutput({ authenticated: false, reason: "grok-missing", availability: { reason: "not-installed", detail: "exit 9" } }, false, "linux");
+  assert.equal(out.text.split("\n")[0], "Grok setup check failed: grok-missing (exit 9).");
+});
+
 test("setupOutput: --json は案内付きの整形 JSON", () => {
   const out = setupOutput({ authenticated: false, reason: "not-authenticated" }, true, "linux");
   const parsed = JSON.parse(out.text);
@@ -135,10 +169,6 @@ test("imagineEntitlementDiagnostic: 画像権限が無ければ分類を付け�
   assert.equal(d?.classification, "image-entitlement-missing");
   assert.equal(d?.rpcCode, 7);
   assert.ok(d?.guidance);
-});
-
-test("imagineEntitlementDiagnostic: 権限問題でなければ診断を変えない", () => {
-  assert.equal(imagineEntitlementDiagnostic({ error: null }, null, false), null);
 });
 
 test("imagineFinalDiagnostic: 信頼できないパスだけなら untrusted-image-path", () => {

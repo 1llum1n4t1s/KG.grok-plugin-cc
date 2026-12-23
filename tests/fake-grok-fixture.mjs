@@ -7,7 +7,7 @@
  * 偽 grok が対応するもの:
  *   - `grok --version` / `grok agent stdio --help`（可用性チェック用）
  *   - initialize / session/new / session/set_model / session/prompt
- *     / session/cancel / session/list
+ *     / session/cancel
  *
  * 応答内容はシナリオファイル（JSON）で差し替える。1 回目と 2 回目の
  * session/prompt で違う返答をさせられるので、壊れた JSON を返してから
@@ -16,7 +16,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { grokFixtureEnv, makeTempDir, writeExecutable } from "./helpers.mjs";
-const FAKE_GROK_SOURCE = `#!/usr/bin/env node
+const FAKE_GROK_SOURCE = `#!/usr/bin/env bun
 import fs from "node:fs";
 import readline from "node:readline";
 
@@ -28,11 +28,6 @@ const scenario = SCENARIO_PATH && fs.existsSync(SCENARIO_PATH)
   : {};
 
 const argv = process.argv.slice(2);
-
-// 可用性確認を含め、実プロセスの起動回数を E2E から観測する。
-if (process.env.FAKE_GROK_INVOCATIONS) {
-  fs.appendFileSync(process.env.FAKE_GROK_INVOCATIONS, JSON.stringify(argv) + "\\n", "utf8");
-}
 
 if (argv[0] === "--version" || argv[0] === "-v") {
   process.stdout.write("grok 9.9.9 (fake) [test]\\n");
@@ -50,7 +45,7 @@ if (!(argv[0] === "agent" && argv[1] === "stdio")) {
 }
 
 // 呼び出しの記録。テストから何が起きたか検証できるようにする。
-const state = { pid: process.pid, prompts: [], models: [], cancels: [], loads: [], configs: [], sessions: 0,
+const state = { pid: process.pid, prompts: [], models: [], loads: [], configs: [], sessions: 0,
   imageEnv: { gen: process.env.GROK_IMAGE_GEN_MODEL_OVERRIDE ?? null, edit: process.env.GROK_IMAGE_EDIT_MODEL_OVERRIDE ?? null } };
 function persist() {
   if (STATE_PATH) {
@@ -168,13 +163,7 @@ function handle(message) {
       return;
 
     case "session/cancel":
-      state.cancels.push(params.sessionId);
-      persist();
       send({ jsonrpc: "2.0", id, result: {} });
-      return;
-
-    case "session/list":
-      send({ jsonrpc: "2.0", id, result: { sessions: scenario.sessions ?? [] } });
       return;
 
     case "session/prompt": {
@@ -299,7 +288,7 @@ rl.on("line", (line) => {
  * 偽 grok を一時ディレクトリへ設置し、テスト用の環境変数を返す。
  *
  * @param {object} scenario 応答シナリオ
- * @returns {{ env: NodeJS.ProcessEnv, binDir: string, statePath: string, readState: () => object }}
+ * @returns {{ env: NodeJS.ProcessEnv, binDir: string, readState: () => object }}
  */
 export function installFakeGrok(scenario = {}) {
     const binDir = makeTempDir("grok-fake-bin-");
@@ -313,7 +302,6 @@ export function installFakeGrok(scenario = {}) {
     delete env.GROK_PLUGIN_MODEL;
     return {
         binDir,
-        statePath,
         env: {
             ...env,
             FAKE_GROK_SCENARIO: scenarioPath,

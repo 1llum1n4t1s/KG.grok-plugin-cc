@@ -187,6 +187,7 @@ describe("shell-allowlist", () => {
                 ["cat $PWD/../outside.txt", denied(REASON.shellSyntax)],
                 ["cat $env:USERPROFILE\\secret.txt", denied(REASON.shellSyntax)],
                 ["rg 'a$' auth.js", ALLOWED],
+                ["ls -la", ALLOWED],
                 ["ls && pwd", ALLOWED],
                 ["echo a&&echo b", ALLOWED]
             ]);
@@ -369,6 +370,109 @@ describe("shell-allowlist", () => {
                 ["find . -name '*.js' -exec rm {} ;", denied(REASON.shellSyntax)],
                 ["find . -name '*.js'", ALLOWED],
                 ["find . -type f -name '*.mts'", ALLOWED]
+            ]);
+        });
+        // 失敗条件: 分類器と shell の語の解釈差で、書込み・外部実行のオプション検査をすり抜ける。
+        describe("words the shell would rewrite cannot hide options", () => {
+            classifyEach([
+                ["find . \\-delete", denied(REASON.shellQuoting)],
+                ["find . -de\\lete", denied(REASON.shellQuoting)],
+                ["rg \\--pre=./x foo", denied(REASON.shellQuoting)],
+                ["rg --p\\re=./x foo", denied(REASON.shellQuoting)],
+                ["sed -n 1p \\-i a", denied(REASON.shellQuoting)],
+                [guarded("log", "\\--output=x"), denied(REASON.shellQuoting)],
+                ["find . -de$1lete", denied(REASON.shellQuoting)],
+                ["find . -de$@lete", denied(REASON.shellQuoting)],
+                ['find . "-delete$1"', denied(REASON.shellQuoting)],
+                ['rg "--pre$1=./x" foo', denied(REASON.shellQuoting)],
+                ['rg "a\\" " --pre=./x " "c\\"', denied(REASON.shellQuoting)],
+                ['find . -not -name "a\\" " -delete -o -name " "c\\"', denied(REASON.shellQuoting)],
+                [guarded("log", '"a\\" " --output=x " "c\\"'), denied(REASON.shellQuoting)],
+                [`rg 'x y" --pre=./x "z' .`, denied(REASON.rgExternal)],
+                [`find . '-de"lete'`, misuse("find")],
+                ["rg 'a b\\' ' --pre=./x ' c", denied(REASON.rgExternal)],
+                [`rg 'x"y' ' --pre=./x '`, denied(REASON.rgExternal)],
+                [guarded("log", `-S 'a"' -- 'b"' --output=x`), denied(REASON.gitOption)],
+                ["rg foo --% 'x --pre=./x'", denied(REASON.shellQuoting)],
+                [guarded("log", ",--output=x"), denied(REASON.shellQuoting)],
+                ["find . ,-delete", denied(REASON.shellQuoting)],
+                ["rg 'foo --pre=./x y' , a.txt", denied(REASON.shellQuoting)],
+                ["find . -fprint.out", misuse("find")],
+                ["find . -fprint[out]", misuse("find")],
+                [`find . "-de'lete'"`, misuse("find")],
+                [`sed -n 1p "'-i'" a`, denied(REASON.sedScript)],
+                [guarded("log", "-L -- --output=x"), denied(REASON.gitOption)],
+                [git('grep --cached -e -- --no-cached "--open-files-in-pager=x"'), denied(REASON.gitOption)],
+                [git("shortlog HEAD -I -- --output=x"), denied(REASON.gitOption)],
+                [`find a -not -name "'" " ' -delete -o -name '" "'"`, misuse("find")],
+                [`sed -n 1p a "'" " ' --in-place '" "'"`, denied(REASON.sedScript)],
+                [`find a "''-de\\lete"`, misuse("find")],
+                [`find a '""-de\\lete'`, misuse("find")],
+                [`find a "''-fprint\\0" v.txt`, misuse("find")],
+                [`sed -n 1p "''\\-i" v.txt`, denied(REASON.sedScript)],
+                ['sed -n 1p "\\-i*" v.txt', denied(REASON.sedScript)],
+                [`sed -n 1p 'a\\"' ' --in-place ' 'b"' v.txt`, denied(REASON.sedScript)],
+                [git("grep --cached -e foo\\ -- --no-cached -Ox"), denied(REASON.gitOption)],
+                [guarded("log", "-S foo\\ -- --output=x"), denied(REASON.gitOption)],
+                [guarded("log", ":/.\\ -- --output=x"), denied(REASON.gitOption)],
+                ...[0xa0, 0x2003, 0x3000].flatMap((code) => {
+                    const space = String.fromCodePoint(code);
+                    return [
+                        [guarded("log", `-S foo${space}-- --output=x`), denied(REASON.shellQuoting)],
+                        [git(`grep --cached -e foo${space}-- --no-cached -Ox`), denied(REASON.shellQuoting)],
+                        [`rg 'a${space}b' src`, ALLOWED]
+                    ];
+                }),
+                ["find sub \\; cat -delete", denied(REASON.shellSyntax)],
+                ["find v \\| cat -delete", denied(REASON.shellSyntax)],
+                ["sed -n 1p v \\; cat --in-place", denied(REASON.shellSyntax)],
+                ["rg x \\; cat --pre=x u", denied(REASON.shellSyntax)],
+                ["rg x \\&& cat --pre=./x", denied(REASON.shellSyntax)],
+                ['sed -n 1p "C D\\a.ts"', ALLOWED],
+                [git("grep --cached -e foo -C3 -- src"), ALLOWED],
+                ['sed -n 1p "a -b.txt"', ALLOWED],
+                ["cut -d, -f1 a.csv", ALLOWED],
+                [guarded("log", "-n 5 -- src"), ALLOWED],
+                [git("shortlog -s -n HEAD -- src"), ALLOWED],
+                [guarded("log", "-p -- src"), ALLOWED],
+                [git("grep --cached -n -l foo -- src"), ALLOWED],
+                ["find . -name a.ts -not -path './node_modules/*'", ALLOWED],
+                ["cat a,b", ALLOWED],
+                [`rg 'say "hi"' src`, ALLOWED],
+                [`jq '.a == "b"' x.json`, ALLOWED],
+                [`rg 'class="' src`, ALLOWED],
+                [`rg '"name": "a-b"' src`, ALLOWED],
+                ["rg 'a$' src", ALLOWED],
+                ["rg '$1' src", ALLOWED],
+                ["cat src\\a.ts", ALLOWED],
+                ["rg foo\\.bar", ALLOWED],
+                ["find . -name \\*.ts", ALLOWED],
+                ["rg --glob=src\\*.ts x", ALLOWED],
+                ['rg "\\d+\\.\\d+" src', ALLOWED]
+            ]);
+        });
+        describe("unquoted and drive-qualified paths cannot leave the repository", () => {
+            classifyEach([
+                ["cat .\\./x", denied(REASON.pathEscape)],
+                ["cat ~root/.x", denied(REASON.pathEscape)],
+                // バックスラッシュ入りの引数名は、先に語の解釈差として止まる。
+                ["cat -Path:..\\x", denied(REASON.shellQuoting)],
+                ["cat -Path:C:\\x", denied(REASON.shellQuoting)],
+                ["cat -Path:../x", denied(REASON.pathEscape)],
+                ["cat -Path:C:x", denied(REASON.pathEscape)],
+                ["cat a,..\\x", denied(REASON.pathEscape)],
+                ["cat a,C:\\x", denied(REASON.pathEscape)],
+                ["cat FileSystem::C:\\x", denied(REASON.pathEscape)],
+                ["cat Env:XAI_API_KEY", denied(REASON.pathEscape)],
+                ['cat "Env:X"', denied(REASON.pathEscape)],
+                ["cat src/a,Env:X", denied(REASON.pathEscape)],
+                [`rg x '.".\\out.txt'`, denied(REASON.pathEscape)],
+                [`rg x 'C":\\Windows\\win.ini'`, denied(REASON.pathEscape)],
+                ["cat Microsoft.PowerShell.Core\\Environment::PATH", denied(REASON.pathEscape)],
+                ['rg "\\.\\./" src', ALLOWED],
+                ["rg std::string src", ALLOWED],
+                ["rg HEAD:path src", ALLOWED],
+                ["cat ~user", ALLOWED]
             ]);
         });
         describe("every segment of a pipe or chain is checked", () => {
@@ -737,17 +841,6 @@ describe("shell-allowlist", () => {
             it("a chained command after an allowed Test-Path is still checked", () => {
                 assert.deepStrictEqual(classifyShellCommand('Test-Path -LiteralPath "file.txt" && git checkout .', CWD), denied(REASON.gitGlobal));
             });
-        });
-        describe("commands that are read-only and allowed", () => {
-            classifyEach([
-                ["rg TODO src", ALLOWED],
-                ["ls -la", ALLOWED],
-                ["cat package.json", ALLOWED],
-                ["wc -l auth.js", ALLOWED],
-                ["grep -n foo bar.js", ALLOWED],
-                ["ls | grep foo | wc -l", ALLOWED],
-                ["ls && pwd", ALLOWED]
-            ]);
         });
     });
 });

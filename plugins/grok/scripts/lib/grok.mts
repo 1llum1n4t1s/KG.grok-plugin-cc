@@ -28,7 +28,6 @@ interface TurnCollectorState {
   toolCalls: Map<string, { title: string; status: string }>;
   touchedFiles: Set<string>;
   commandExecutions: { command: string; status: string }[];
-  title: string | null;
   usage: unknown;
   stopReason: StopReason | null;
 }
@@ -58,7 +57,6 @@ import {
   GrokAcpClient,
   getAcpPromptFailureEvidence,
   getAcpPromptSuccessEvidence,
-  quoteIfNeeded,
   createAllowAllPermissionResponder,
   createReadOnlyPermissionResponder
 } from "./acp.mjs";
@@ -214,7 +212,6 @@ function createTurnCollector(sessionId: string, options: GrokOptions = {}) {
     touchedFiles: new Set(),
     /** 検証コマンドらしき実行の記録。 */
     commandExecutions: [],
-    title: null,
     usage: null,
     stopReason: null
   };
@@ -277,12 +274,6 @@ function createTurnCollector(sessionId: string, options: GrokOptions = {}) {
             : null;
         if (command && looksLikeVerificationCommand(String(command))) {
           state.commandExecutions.push({ command: String(command), status: merged.status });
-        }
-        return;
-      }
-      case "session_info_update": {
-        if (update.title) {
-          state.title = update.title;
         }
         return;
       }
@@ -449,15 +440,14 @@ export function getGrokAvailability(cwd, env = process.env) {
   // Windows では cmd.exe 経由で起動する。`process.env.SHELL`（Git Bash）だと
   // パスのバックスラッシュがエスケープとして食われ、`.cmd` ラッパーも起動できない。
   const spawnOptions = { cwd, env, shell: process.platform === "win32" };
-  const command = process.platform === "win32" ? quoteIfNeeded(bin) : bin;
 
-  const versionStatus = binaryAvailable(command, ["--version"], spawnOptions);
+  const versionStatus = binaryAvailable(bin, ["--version"], spawnOptions);
   if (!versionStatus?.available) {
     return { available: false, bin, reason: "not-installed", detail: versionStatus?.detail ?? null };
   }
 
   // `agent stdio` が無い古い版を弾く。--help はサブコマンドが実在するときだけ成功する。
-  const agentStatus = binaryAvailable(command, ["agent", "stdio", "--help"], spawnOptions);
+  const agentStatus = binaryAvailable(bin, ["agent", "stdio", "--help"], spawnOptions);
   if (!agentStatus?.available) {
     return { available: false, bin, reason: "missing-agent-stdio", detail: agentStatus?.detail ?? null };
   }
@@ -559,9 +549,22 @@ export const GROK_INSTALL_COMMANDS = {
   unix: "curl -fsSL https://x.ai/cli/install.sh | bash"
 } as const;
 
-function grokMissingMessage(availability) {
+/**
+ * 未導入の判定で、利用者の切り分けに役立つ詳細だけを返す。
+ * 「見つからない」だけの文は案内の繰り返しになり、U+FFFD を含む文は
+ * cmd.exe の非 UTF-8 出力が壊れたもので読めないため落とす。
+ */
+export function missingGrokDetail(availability): string | null {
+  const detail = availability?.reason === "not-installed" ? availability.detail : null;
+  if (!detail || detail === "not found" || / was not found on PATH$/.test(detail) || detail.includes("\ufffd")) return null;
+  return detail;
+}
+
+export function grokMissingMessage(availability) {
   if (availability?.reason === "missing-agent-stdio") return t("err.grok_missing_agent_stdio");
-  return t("err.grok_not_installed", GROK_INSTALL_COMMANDS);
+  const detail = missingGrokDetail(availability);
+  const message = t("err.grok_not_installed", GROK_INSTALL_COMMANDS);
+  return detail ? `${message}\n${detail}` : message;
 }
 
 /** セッション開始前の共通処理。可用性確認 → (必要なら) prompt 検査 → モデル解決 → 拒否記録の順を保つ。 */

@@ -1,6 +1,5 @@
 import type { SpawnSyncOptionsWithStringEncoding } from "node:child_process";
 export interface ProcessOptions extends Omit<SpawnSyncOptionsWithStringEncoding, "encoding"> {
-  processLookupDeadline?: number;
   onProcessLookupDiagnostic?: (record: unknown) => void;
   runCommandImpl?: typeof runCommand;
 }
@@ -10,7 +9,7 @@ import process from "node:process";
 import { performance } from "node:perf_hooks";
 import { windowsHelperPath } from "./windows-helper.mjs";
 
-// supervisor と同じ 10 秒を上限とし、呼出し元の早い期限を優先する。
+// supervisor と同じ 10 秒を上限とする。
 const PROCESS_LOOKUP_TIMEOUT_MS = 10000;
 const WINDOWS_START_KEY_PREFIX = "win32-filetime:";
 
@@ -31,21 +30,8 @@ function reportProcessLookupFailure(options, lookup, startedAt, begin, timeoutMs
   try { fs.writeSync(process.stderr.fd, `[grok] Process lookup diagnostic ${JSON.stringify(record)}\n`); } catch { /* 診断は補助情報。 */ }
 }
 
-function withProcessLookupDeadline(options, budget) {
-  return {
-    ...options,
-    processLookupDeadline: Math.min(options.processLookupDeadline ?? Infinity, performance.now() + budget)
-  };
-}
-
-function remainingProcessLookupTime(options) {
-  return Math.max(0, options.processLookupDeadline - performance.now());
-}
-
 function runProcessLookup(run, args, options: ProcessOptions, lookup = {}) {
-  const remaining = remainingProcessLookupTime(options);
-  if (remaining <= 0) return null;
-  const timeoutMs = Math.max(1, Math.ceil(remaining));
+  const timeoutMs = PROCESS_LOOKUP_TIMEOUT_MS;
   const begin = performance.now();
   const startedAt = new Date().toISOString();
   let result;
@@ -64,8 +50,8 @@ function runProcessLookup(run, args, options: ProcessOptions, lookup = {}) {
 /**
  * shell 経由で渡す 1 語をエスケープする。
  *
- * すでに丸ごと二重引用符で囲まれている値はそのまま返す（呼び出し側が
- * `quoteIfNeeded` で囲んだ実行ファイルパスを二重に囲まないため）。
+ * すでに丸ごと二重引用符で囲まれている値はそのまま返す（利用者が囲んだ
+ * GROK_BIN を二重に囲まないため）。
  * バックスラッシュは触らない。cmd.exe はこれをエスケープ文字として扱わず、
  * `"C:\\Users\\..."` へ変換すると Windows のパスが壊れる。
  */
@@ -83,11 +69,8 @@ export function quoteShellArgument(value) {
 /**
  * 実行ファイルと引数を、shell に渡せる 1 本のコマンド文字列へ畳む。
  *
- * `shell` を有効にしたまま引数配列を渡すと Node 24 以降が DEP0190 を出す。
- * 警告は stderr へ書かれるので、ホストが stdout と stderr を 1 つの結果へ
- * 合流する経路では、レポート本文の前に
- * 警告が挟まって出力が汚れる。shell 経由のときは自前で連結して、引数配列は
- * 空のまま spawn する。
+ * `shell` を有効にしたまま渡した引数配列は、クォートされずに連結される。
+ * shell 経由のときは自前でクォートして連結し、引数配列は空のまま spawn する。
  */
 export function buildShellCommand(command: string, args: string[] = []) {
   return [quoteShellArgument(command), ...args.map((arg) => quoteShellArgument(arg))].join(" ");
@@ -127,6 +110,10 @@ export function binaryAvailable(command, versionArgs = ["--version"], options: P
   if (result.error) {
     return { available: false, detail: result.error.message };
   }
+  // シグナル終了は status が null で 0 に丸められるため、成功と扱わないよう先に見る。
+  if (result.signal) {
+    return { available: false, detail: `signal ${result.signal}` };
+  }
   if (result.status !== 0) {
     const detail = result.stderr.trim() || result.stdout.trim() || `exit ${result.status}`;
     return { available: false, detail };
@@ -138,10 +125,9 @@ export function binaryAvailable(command, versionArgs = ["--version"], options: P
 export function getProcessSnapshot(pid, options: ProcessOptions = {}) {
   if (!Number.isInteger(pid) || pid <= 0) return null;
   const run = options.runCommandImpl ?? runCommand;
-  const lookupOptions = withProcessLookupDeadline(options, PROCESS_LOOKUP_TIMEOUT_MS);
   try {
     // ハンドルを出力完了まで保持し、PID の再利用で開始時刻の所有者が変わるのを防ぐ。
-    const result = runProcessLookup(run, ["identity", String(pid)], lookupOptions, { lookup: "snapshot", targetPid: pid });
+    const result = runProcessLookup(run, ["identity", String(pid)], options, { lookup: "snapshot", targetPid: pid });
     if (!result || result.error || result.signal || result.status !== 0) return null;
     const identity = /^([1-9][0-9]{0,18})(?:\r?\n)?$/.exec(result.stdout);
     return identity && identity[0] === result.stdout ? { startKey: WINDOWS_START_KEY_PREFIX + identity[1] } : null;

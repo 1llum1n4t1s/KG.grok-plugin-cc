@@ -140,20 +140,96 @@ const OUTSIDE_PATH_PATTERN = /(^|[\s"'=\\/])(?:\.\.(?:[\\/]|$)|~(?:[\\/]|$)|[A-Z
  * 許可コマンドの中でも、引数次第でシェルへ抜けたり書き込んだりできるもの。
  * `git` と同じく、名前だけでなく引数まで見て判定する。
  */
+// PowerShell は引用なしの `-name.x` と `-name[x` を `-name` と残りに割るため、照合は `.` と `[` の手前で行う。
 const UNSAFE_FIND_ARGUMENTS = new Set(["-exec", "-execdir", "-ok", "-okdir", "-delete", "-fls", "-fprint", "-fprintf", "-fprint0"]);
+/**
+ * Git for Windows 付属の find・sed などは、受け取った行の単一引用符も引用として解釈し、
+ * 引用外の `\x` を `x` にする。隣の語との組合せで語の境目も動くため、
+ * 引用符とバックスラッシュを除いて空白で分けた片をすべて返す。
+ */
+const msysWords = (token) => token.replace(/['"\\]/g, "").split(/\s+/);
 /** sed は行番号を指定した表示だけ許可する。任意の sed スクリプトには実行・書き込み命令がある。 */
 function isSafeSedPrint(tokens) {
     const args = tokens.slice(1);
     return args[0] === "-n" &&
         /^(?:\d+|\$)(?:,(?:\d+|\$))?p$/.test(args[1] ?? "") &&
-        args.slice(2).every((arg) => arg && !arg.startsWith("-"));
+        args.slice(2).every((arg) => arg && !arg.replace(/\\/g, "").startsWith("-")) &&
+        // 引用符が渡らなければ境目は動かないので、空白を含む普通のファイル名は拒否しない。
+        (!args.some((arg) => /['"]/.test(arg)) || args.slice(2).every((arg) => msysWords(arg).every((word) => !word.startsWith("-"))));
+}
+/** 位置・特殊変数。空に展開されると、分類器が見た語と shell が渡す語が食い違う。 */
+const SPECIAL_PARAMETER_PATTERN = /\$[0-9_@*#?$!-]/;
+/** 引用なしの語にだけ効く、作業領域の外を指せる書き方（PowerShell の引数結合・配列、POSIX の ~user）。 */
+const UNQUOTED_OUTSIDE_PATTERNS = [
+    /^-[A-Za-z]+:(?:\.\.|~|[\\/]|[A-Za-z]:)/,
+    /,(?:\.\.(?:[\\/]|$)|~[\\/]|[\\/]|[A-Za-z]:)/,
+    /^~[^\\/\s]+[\\/]/
+];
+/** PowerShell では別名となり、`Env:` などのドライブ修飾や `…\FileSystem::` のプロバイダー修飾で項目を読めるコマンド。 */
+const POWERSHELL_ITEM_READERS = new Set(["cat", "type", "ls", "dir"]);
+/**
+ * Windows PowerShell 5.1 が外部コマンドへ渡した結果、受け手が見る引数を返す。
+ * 5.1 は引数内の `"` と末尾の `\` をエスケープせず、空の引数も落とすため、1 語のはずの
+ * 値が割れたり後ろの語と結合したりする。書き方を個別に拒否すると漏れるので、結果を検査する。
+ * 引用内の `""` の後に引用を続けるかは受け手の実装で違うため、両方の解釈を返す。
+ */
+export function windowsPowerShellArguments(args) {
+    const line = args.map((arg) => {
+        // 引用の外（手前の `"` が偶数個）に空白があるときだけ、全体を囲む。
+        const outside = arg.split('"').some((part, index) => index % 2 === 0 && /\s/.test(part));
+        return outside ? `"${arg}"` : arg;
+    }).join(" ");
+    return [true, false].map((staysQuoted) => splitWindowsCommandLine(line, staysQuoted));
+}
+function splitWindowsCommandLine(line, staysQuoted) {
+    const args = [];
+    let current = null;
+    let quoted = false;
+    // バックスラッシュは `"` の直前にあるときだけエスケープとして働く。
+    for (const [part, slashes, quotes] of line.matchAll(/(\\*)("+)|\\+|[^\\"]/g)) {
+        if (quotes === undefined) {
+            if (!quoted && /[ \t]/.test(part)) {
+                if (current !== null)
+                    args.push(current);
+                current = null;
+            }
+            else
+                current = (current ?? "") + part;
+            continue;
+        }
+        current = (current ?? "") + slashes.slice(0, slashes.length >> 1);
+        let rest = quotes.length;
+        if (slashes.length % 2 === 1) {
+            current += '"';
+            rest--;
+        }
+        while (rest > 0) {
+            if (quoted && rest > 1) {
+                current += '"';
+                rest -= 2;
+                quoted = staysQuoted;
+            }
+            else {
+                quoted = !quoted;
+                rest--;
+            }
+        }
+    }
+    if (current !== null)
+        args.push(current);
+    return args;
 }
 /**
  * コマンド行を語へ分ける。引用符で囲まれた部分は 1 語として扱う。
  * Windows の `"C:\Program Files\Git\bin\git.exe" diff` を素の空白分割で壊さないため。
+ * bare は引用なしの語で、shell ごとにバックスラッシュの扱いが違うため前後の両方を持つ。
  */
 function tokenizeCommand(segment) {
+    // bash は U+00A0 などの空白で語を区切らないため、JS の空白で分けると語の境目がずれる。
+    if (/[^\S \t]/.test(segment.replace(/"[^"]*"|'[^']*'/g, "")))
+        return null;
     const tokens = [];
+    const bare = [];
     const pattern = /"([^"]*)"|'([^']*)'|(\S+)/g;
     let previousEnd = 0;
     let match;
@@ -171,10 +247,32 @@ function tokenizeCommand(segment) {
         if (match[3] !== undefined && (/[()]/.test(match[3]) || match[3].startsWith("@"))) {
             return null;
         }
+        // 単一引用符の中だけは、どちらの shell でも展開されない。
+        if (SPECIAL_PARAMETER_PATTERN.test(match[1] ?? match[3] ?? ""))
+            return null;
+        // POSIX shell は二重引用の末尾の `\"` を閉じ引用符とみなさず、後ろの引用の内と外が入れ替わる。
+        if (match[1]?.endsWith("\\"))
+            return null;
+        // PowerShell は語の端のカンマを配列の区切りとし、外して渡したり、隣の引用した語を空白で割ったりする。
+        // `cut -d,` の形は PowerShell では構文エラーで実行されず、bash では定番なので通す。
+        if (/^,|,$/.test(match[3] ?? "") && !/^-[A-Za-z],$/.test(match[3]))
+            return null;
+        // PowerShell は `--%` の後ろを解釈せずに渡すため、引用した語も空白で割れる。
+        if (match[3] === "--%")
+            return null;
+        if (match[3] !== undefined) {
+            const unescaped = match[3].replace(/\\/g, "");
+            // POSIX shell は `\-delete` を `-delete` にするため、オプション名の検査をすり抜ける。
+            // 値の側（`--glob=src\*.ts`）は検査に使わないので許す。
+            if (unescaped.startsWith("-") && match[3].split("=", 1)[0].includes("\\"))
+                return null;
+            if (tokens.length > 0)
+                bare.push({ raw: match[3], unescaped });
+        }
         tokens.push(quotedSince ? quotedSince[1] + quotedSince[2] : match[1] ?? match[2] ?? match[3]);
         previousEnd = pattern.lastIndex;
     }
-    return tokens;
+    return { tokens, bare };
 }
 function isWithinPath(root, target) {
     const relative = path.relative(root, target);
@@ -233,9 +331,25 @@ function rejectUnsafeText(text) {
         return t("err.perm_unicode_quotes");
     if (UNSAFE_CONTROL_CHARACTER_PATTERN.test(text))
         return t("err.perm_control_chars");
-    if (UNSAFE_SHELL_SYNTAX_PATTERN.test(text))
+    // POSIX shell は `\;` などを区切らず引数として渡すため、区切って検査すると後ろの語が別コマンド扱いになる。
+    if (UNSAFE_SHELL_SYNTAX_PATTERN.test(text) || /\\[;|&]/.test(text))
         return t("err.perm_shell_syntax");
     return null;
+}
+/**
+ * 次の語を値として取り得る短名か。漏れると書込みに届くため、値を取らないと分かっている短名の側を並べる。
+ * 同じ綴りでもサブコマンドで意味が違う。
+ */
+function maySeparateValue(token, sub) {
+    if (!/^-[^-]/.test(token))
+        return false;
+    if (sub === "grep")
+        return !/^-(?:[nlLwvaHIEFqsprz]|C?[0-9]+)$/.test(token);
+    if (sub === "shortlog")
+        return !/^-(?:[snew]|[0-9]+)$/.test(token);
+    if (["diff", "log", "show", "whatchanged"].includes(sub))
+        return !/^-(?:[pubwzrtasqmMBC]|[0-9]+|[nUMC][0-9]+)$/.test(token);
+    return false;
 }
 /** 読み取り専用 git の 1 セグメントを検査する。拒否の理由を返し、通れば null。 */
 function rejectGitSegment(tokens) {
@@ -250,6 +364,10 @@ function rejectGitSegment(tokens) {
     const args = tokens.slice(subIndex + 1);
     const separator = args.indexOf("--");
     const options = separator < 0 ? args : args.slice(0, separator);
+    // 値を取るオプションは `--` も値として取り、後ろを検査対象のオプションとして読む。
+    // POSIX shell は `foo\ --` を 1 語にするため、区切りに見える `--` が区切りにならない。
+    if (separator > 0 && (args[separator - 1].endsWith("\\") || maySeparateValue(args[separator - 1], sub)))
+        return t("err.perm_git_option");
     // Git は作業ツリー照合中に clean/process filter を起動し得る。
     // インデックス上のデータに限定できない呼び出しは許可しない。
     if (sub === "status" || sub === "blame") {
@@ -283,16 +401,17 @@ function rejectAllowlistedSegment(head, tokens) {
     if (head === "rg" && tokens.slice(1).some((token) => /^--(?:pre(?:-glob)?|hostname-bin)(?:=|$)/.test(token))) {
         return t("err.perm_rg_external");
     }
-    if (head === "find" && tokens.slice(1).some((token) => UNSAFE_FIND_ARGUMENTS.has(token))) {
+    if (head === "find" && tokens.slice(1).some((token) => msysWords(token).some((word) => UNSAFE_FIND_ARGUMENTS.has(word.split(/[.[]/, 1)[0])))) {
         return t("err.perm_command_misuse", { head });
     }
     return null;
 }
 /** `&&` `||` `;` `|` で分けた 1 セグメントを検査する。拒否の理由を返し、通れば null。 */
 function rejectSegment(segment, cwd) {
-    const tokens = tokenizeCommand(segment);
-    if (!tokens)
+    const parsed = tokenizeCommand(segment);
+    if (!parsed)
         return t("err.perm_shell_quoting");
+    const { tokens, bare } = parsed;
     // 環境変数で Git や検索ツールの実行内容を変えられるため、前置きは許可しない。
     if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[0] ?? ""))
         return t("err.perm_sets_env");
@@ -306,8 +425,23 @@ function rejectSegment(segment, cwd) {
         const confined = tokens.length === 3 && tokens[1].toLowerCase() === "-literalpath" && isSafeTestPath(tokens[2], cwd);
         return confined ? null : t("err.perm_test_path");
     }
-    if (tokens.slice(1).some((token) => OUTSIDE_PATH_PATTERN.test(` ${token}`)))
+    if (bare.some(({ raw, unescaped }) => OUTSIDE_PATH_PATTERN.test(` ${unescaped}`) || UNQUOTED_OUTSIDE_PATTERNS.some((pattern) => pattern.test(raw)))) {
         return t("err.perm_path_escape");
+    }
+    const args = tokens.slice(1);
+    for (const received of [args, ...windowsPowerShellArguments(args)]) {
+        const reason = rejectArguments(head, [tokens[0], ...received]);
+        if (reason !== null)
+            return reason;
+    }
+    return null;
+}
+/** コマンドが受け取る引数の並びを検査する。拒否の理由を返し、通れば null。 */
+function rejectArguments(head, tokens) {
+    if (tokens.slice(1).some((token) => OUTSIDE_PATH_PATTERN.test(` ${token}`)) ||
+        (POWERSHELL_ITEM_READERS.has(head) && tokens.slice(1).some((token) => /(?:^|,)[^\\/:]+:|::/.test(token)))) {
+        return t("err.perm_path_escape");
+    }
     return head === "git" ? rejectGitSegment(tokens) : rejectAllowlistedSegment(head, tokens);
 }
 /**

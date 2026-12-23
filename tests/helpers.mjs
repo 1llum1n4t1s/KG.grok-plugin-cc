@@ -44,7 +44,6 @@ export function initGitRepo(cwd) {
     run("git", ["config", "commit.gpgsign", "false"], { cwd });
     run("git", ["config", "tag.gpgsign", "false"], { cwd });
 }
-// Windows の Node.js 22 でも日本語パスを含むテスト用インストールを作成する。
 // 許可rootの境界とリンクを検査してから標準APIへ渡す。
 function assertCleanupPath(target, allowedRoot) {
     if (typeof target !== 'string' || !target || typeof allowedRoot !== 'string' || !allowedRoot || !path.isAbsolute(target) || !path.isAbsolute(allowedRoot))

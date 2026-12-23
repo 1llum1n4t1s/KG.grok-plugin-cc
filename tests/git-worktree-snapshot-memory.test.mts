@@ -261,6 +261,18 @@ for (const autocrlf of ["true", "input"]) {
       assert.equal(applyReplacementPatch("base\n", patch), "変更\nsecond\n");
       assert.deepEqual(unsafe, []);
     });
+    test(`Auto CRLF ${autocrlf}: mixed line endings use the Git clean form`, (t) => {
+      const unsafe = installMemoryGit(t, { config, content: "base\nsecond\r\nthird\n" });
+      const context = collectReviewContext(process.cwd(), { mode: "working-tree" });
+      const patch = context.content.split("## Unstaged Diff\n\n")[1].split("\n## Untracked Files")[0];
+      assert.equal(applyReplacementPatch("base\n", patch), "base\nsecond\nthird\n");
+      assert.deepEqual(unsafe, []);
+    });
+    test(`Auto CRLF ${autocrlf}: an unchanged CRLF working file does not read its blob`, (t) => {
+      const unsafe = installMemoryGit(t, { config, content: "base\r\n", rejectBlobRead: true });
+      assert.equal(getWorkingTreeState(process.cwd()).isDirty, false);
+      assert.deepEqual(unsafe, []);
+    });
     test(`Auto CRLF ${autocrlf}: newly indexed ordinary file compares to its own LF blob`, (t) => {
       installMemoryGit(t, { config, head: "", content: "base\r\n" });
       assert.deepEqual(getWorkingTreeState(process.cwd()), { staged: ["app.js"], unstaged: [], untracked: [], isDirty: true });
@@ -299,7 +311,7 @@ for (const autocrlf of ["true", "input"]) {
     for (const [, invoke] of entryPoints) assert.throws(invoke, /incomplete/i);
   });
   for (const fixture of [
-    { content: "mixed\r\nsecond\n" }, { content: "bare\rCR" },
+    { content: "bare\rCR" }, { content: "mixed\r\nbare\rCR\n" },
     { content: "binary\0bytes\r\n" }, { content: Buffer.from([255, 254]) },
     { content: "\x01\x02\r\n" }, { indexContent: "base\r\n", content: "changed\r\n" }
   ]) {

@@ -1,7 +1,7 @@
 // companion の判断ロジック（引数の解釈、モデル別名、診断、レビュープロンプトの組み立て）。
 // I/O を持たず、main の配線から切り離して速いテストで確かめられるようにする。
 import { parseArgs, splitRawArgumentString } from "./args.mjs";
-import { GROK_INSTALL_COMMANDS } from "./grok.mjs";
+import { GROK_INSTALL_COMMANDS, missingGrokDetail } from "./grok.mjs";
 import { t } from "./i18n.mjs";
 import { normalizeLanguageTag } from "./language.mjs";
 import { loadPromptTemplate, interpolateTemplate } from "./prompts.mjs";
@@ -22,7 +22,11 @@ export function parseCompanionArgs<V extends string, B extends string>(argv: str
   const known = new Set<string>([...values, ...booleans].map(name => `--${name}`).concat(Object.keys(SHORT_ALIASES).map(name => `-${name}`)));
   const firstWord = argv.length === 1 ? (argv[0].trimStart().split(/\s/, 1)[0] ?? "").replace(/=.*$/s, "") : "";
   const args = argv.length === 1 && known.has(firstWord) ? splitRawArgumentString(argv[0]) : argv;
-  return parseArgs(args, { valueOptions: values, booleanOptions: booleans, aliasMap: SHORT_ALIASES, stopAtFirstPositional: true });
+  const parsed = parseArgs(args, { valueOptions: values, booleanOptions: booleans, aliasMap: SHORT_ALIASES, stopAtFirstPositional: true });
+  // オプション以外が `--help` / `-h` だけのときに限りヘルプの要求とみなす。
+  // 後ろに本文が続くとき（`--help の説明を直して` など）と `--` の後ろは本文のまま扱う。
+  const help = parsed.positionals.length === 1 && ["--help", "-h"].includes(parsed.positionals[0]) && args.at(-2) !== "--";
+  return { ...parsed, help };
 }
 
 export function setupGuidance(status, platform = process.platform) {
@@ -41,7 +45,9 @@ export function setupGuidance(status, platform = process.platform) {
 export function setupOutput(status, json, platform = process.platform) {
   const guidance = setupGuidance(status, platform);
   const report = { ...status, ...(guidance ? { guidance } : {}) };
-  const message = status.authenticated && !status.turnStopUnconfirmed ? t("setup.authenticated", { method: status.method }) : status.authenticated ? t("setup.incomplete") : t("setup.failed", { detail: status.detail ?? status.reason });
+  const missingDetail = missingGrokDetail(status.availability);
+  const failure = status.detail ?? (missingDetail ? `${status.reason} (${missingDetail})` : status.reason);
+  const message = status.authenticated && !status.turnStopUnconfirmed ? t("setup.authenticated", { method: status.method }) : status.authenticated ? t("setup.incomplete") : t("setup.failed", { detail: failure });
   const text = json ? JSON.stringify(report, null, 2) : [message, ...(status.turnStopUnconfirmed ? [t("diag.stop_unconfirmed")] : []), ...(guidance ? [guidance] : [])].join("\n");
   return { text, failed: !status.authenticated || Boolean(status.turnStopUnconfirmed) };
 }

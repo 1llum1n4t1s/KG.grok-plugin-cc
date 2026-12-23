@@ -132,8 +132,6 @@ export type ContentBlock =
   | { type: "image"; data: string; mimeType: string };
 
 export interface SessionPromptParams {
-  /** Broker-only execution identity; removed before forwarding to Grok. */
-  executionId?: string;
   sessionId: string;
   prompt: ContentBlock[];
 }

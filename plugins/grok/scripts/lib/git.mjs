@@ -9,12 +9,13 @@ export { READ_ONLY_GIT_GLOBAL_ARGS };
 const DEFAULT_INLINE_DIFF_MAX_FILES = 2;
 const DEFAULT_INLINE_DIFF_MAX_BYTES = 256 * 1024;
 const MAX_REPO_LISTING_ENTRIES = 2000;
-const MAX_FINGERPRINT_TOTAL_BYTES = 8 * 1024 * 1024;
+// 作業ツリーの内容と index の blob を全て保持するため、合計量に上限を置く。
+const MAX_SNAPSHOT_TOTAL_BYTES = 8 * 1024 * 1024;
 function validateSnapshotPaths(relativePaths) {
     if (!isSafeSnapshotPathList(relativePaths, MAX_REPO_LISTING_ENTRIES))
         throw incompleteSnapshot("err.snapshot_unreadable");
 }
-export function readWindowsWorkingTreeFiles(repoRoot, relativePaths, options = {}) {
+export function readWindowsWorkingTreeFiles(repoRoot, relativePaths) {
     validateSnapshotPaths(relativePaths);
     const incomplete = () => incompleteSnapshot("err.snapshot_unreadable");
     const result = runCommand(windowsHelperPath(), ["git-snapshot"], {
@@ -46,7 +47,7 @@ export function readWindowsWorkingTreeFiles(repoRoot, relativePaths, options = {
             throw incomplete();
         const bytes = Buffer.from(entry.content, "base64");
         total += bytes.length;
-        if (bytes.toString("base64") !== entry.content || total > MAX_FINGERPRINT_TOTAL_BYTES)
+        if (bytes.toString("base64") !== entry.content || total > MAX_SNAPSHOT_TOTAL_BYTES)
             throw incomplete();
         files.set(entry.path, bytes);
     }
@@ -173,8 +174,7 @@ function buildBranchComparison(cwd, baseRef) {
     }
     return {
         mergeBase,
-        commitRange: `${mergeBase}..${head}`,
-        reviewRange: `${baseRef}...HEAD`
+        commitRange: `${mergeBase}..${head}`
     };
 }
 function assertCompleteBranchComparison(cwd, comparison) {
@@ -280,20 +280,25 @@ function workingTreeMetadata(repoRoot, options = {}) {
     if (!parsedAttributes.ok)
         throw incompleteSnapshot(parsedAttributes.reason === "attributes_invalid" ? "err.snapshot_attributes_invalid" : "err.snapshot_attributes_unsupported");
     const { rawPaths } = parsedAttributes;
-    return { head: head.stdout.trim(), objectFormat, index, headFiles, untracked, paths, autoCrlf, rawPaths,
-        indexIdentity: JSON.stringify([head.stdout, objectFormat, indexText, headText, config.stdout, attributes]),
+    return { objectFormat, index, headFiles, untracked, paths, autoCrlf, rawPaths,
         identity: JSON.stringify([head.stdout, objectFormat, indexText, headText, untrackedText, config.stdout, attributes]) };
 }
 function immutableBlob(repoRoot, oid, objectFormat, cache, options = {}) {
     if (cache.entries.has(oid))
         return cache.entries.get(oid);
     const content = Buffer.from(gitChecked(repoRoot, ["cat-file", "blob", oid], {
-        ...options, maxBuffer: MAX_FINGERPRINT_TOTAL_BYTES + 1024
+        ...options, maxBuffer: MAX_SNAPSHOT_TOTAL_BYTES + 1024
     }).stdout, "utf8");
-    const actual = createHash(objectFormat).update(`blob ${content.length}\0`).update(content).digest("hex");
-    if (actual !== oid)
+    if (blobOid(objectFormat, content) !== oid)
         throw incompleteSnapshot("err.snapshot_blob_lossless");
-    if (cache.totalBytes + content.length > MAX_FINGERPRINT_TOTAL_BYTES)
+    return cacheBlob(cache, oid, content);
+}
+function blobOid(objectFormat, content) {
+    return createHash(objectFormat).update(`blob ${content.length}\0`).update(content).digest("hex");
+}
+// 取得元が cat-file でも作業ツリーからの再構成でも、同じ合計上限を通すため登録を 1 か所にする。
+function cacheBlob(cache, oid, content) {
+    if (cache.totalBytes + content.length > MAX_SNAPSHOT_TOTAL_BYTES)
         throw incompleteSnapshot("err.snapshot_blob_size");
     cache.entries.set(oid, content);
     cache.totalBytes += content.length;
@@ -307,7 +312,7 @@ function cleanOrdinaryAutoCrlf(bytes, indexedBytes) {
         throw incompleteSnapshot("err.snapshot_binary_conversion");
     if (cleaned.reason === "crlf_index")
         throw incompleteSnapshot("err.snapshot_crlf_index");
-    throw incompleteSnapshot("err.snapshot_mixed_eol");
+    throw incompleteSnapshot("err.snapshot_bare_cr");
 }
 function replacementPatch(name, before, after, oldMode = "100644", newMode = "100644") {
     const patch = buildReplacementPatch(name, before, after, oldMode, newMode);
@@ -318,8 +323,8 @@ function replacementPatch(name, before, after, oldMode = "100644", newMode = "10
 export function collectWorkingTreeSnapshot(cwd, options = {}) {
     const repoRoot = options.repoRoot ?? ensureGitRepository(cwd, options);
     const metadata = workingTreeMetadata(repoRoot, options);
-    const files = readWindowsWorkingTreeFiles(repoRoot, metadata.paths, options);
-    const confirmation = readWindowsWorkingTreeFiles(repoRoot, metadata.paths, options);
+    const files = readWindowsWorkingTreeFiles(repoRoot, metadata.paths);
+    const confirmation = readWindowsWorkingTreeFiles(repoRoot, metadata.paths);
     if (metadata.paths.some((name) => files.get(name) === null ? confirmation.get(name) !== null :
         confirmation.get(name) === null || !files.get(name).equals(confirmation.get(name))) || metadata.untracked.some((name) => files.get(name) === null) ||
         workingTreeMetadata(repoRoot, options).identity !== metadata.identity)
@@ -335,31 +340,33 @@ export function collectWorkingTreeSnapshot(cwd, options = {}) {
             staged.push(name);
         if (indexed) {
             let bytes = files.get(name);
-            const blobOid = (content) => content === null ? null : createHash(metadata.objectFormat).update(`blob ${content.length}\0`).update(content).digest("hex");
-            let actual = blobOid(bytes);
+            let actual = bytes === null ? null : blobOid(metadata.objectFormat, bytes);
             // AUTO では binary は変換されず、index に同じ CRLF があれば変換も抑止される。
             // raw OID の一致は全ての accepted AUTO 属性で clean と証明でき、blob の UTF-8 解釈も不要。
             if (actual !== indexed.oid && bytes !== null && metadata.autoCrlf && !metadata.rawPaths.has(name)) {
+                // 変更の無い CRLF ファイルごとに cat-file を起動すると遅いので、
+                // LF 形の OID が一致したら、それを index の blob そのものとして使う。
+                if (!blobs.entries.has(indexed.oid)) {
+                    const lf = Buffer.from(bytes.toString("utf8").replace(/\r\n/g, "\n"), "utf8");
+                    if (blobOid(metadata.objectFormat, lf) === indexed.oid)
+                        cacheBlob(blobs, indexed.oid, lf);
+                }
                 bytes = cleanOrdinaryAutoCrlf(bytes, immutableBlob(repoRoot, indexed.oid, metadata.objectFormat, blobs, options));
                 cleanFiles.set(name, bytes);
-                actual = blobOid(bytes);
+                actual = blobOid(metadata.objectFormat, bytes);
             }
             if (actual !== indexed.oid)
                 unstaged.push(name);
         }
     }
     const state = { staged, unstaged, untracked: metadata.untracked, isDirty: Boolean(staged.length || unstaged.length || metadata.untracked.length) };
-    const fingerprint = createHash("sha256").update(metadata.identity);
     const entries = metadata.paths.flatMap((name) => {
         const bytes = files.get(name);
-        if (bytes === null) {
-            fingerprint.update(`\0${name}\0missing\0`);
+        if (bytes === null)
             return [];
-        }
-        fingerprint.update(`\0${name}\0${bytes.length}\0`).update(bytes);
         return [{ path: name, mode: metadata.index.get(name)?.mode ?? "100644", content: bytes.toString("base64") }];
     });
-    // state/fingerprint は binary を含め全 byte を観測する。patch は必要な呼出元だけが生成する。
+    // state は binary を含め全 byte を観測する。patch は必要な呼出元だけが生成する。
     const buildDiffs = () => {
         let stagedDiff = "";
         let unstagedDiff = "";
@@ -374,11 +381,9 @@ export function collectWorkingTreeSnapshot(cwd, options = {}) {
         }
         return { stagedDiff, unstagedDiff };
     };
-    return { version: 1, fingerprint: fingerprint.digest("hex"),
-        indexFingerprint: createHash("sha256").update(metadata.indexIdentity).digest("hex"),
-        head: metadata.head, files: entries, state, buildDiffs };
+    return { files: entries, state, buildDiffs };
 }
-export function captureWorkingTreeReviewSnapshot(cwd, options = {}) {
+function captureWorkingTreeReviewSnapshot(cwd, options = {}) {
     return buildWorkingTreeReviewSnapshot(collectWorkingTreeSnapshot(cwd, options.repoRoot ? { repoRoot: options.repoRoot } : {}), options);
 }
 /**
@@ -393,7 +398,7 @@ function buildWorkingTreeReviewSnapshot(snapshot, options = {}) {
         formatSection("Untracked Files", untracked)].join("\n");
     if (Buffer.byteLength(context) > normalizeMaxInlineDiffBytes(options.maxInlineDiffBytes))
         throw incompleteSnapshot("err.snapshot_inline_size");
-    return { fingerprint: snapshot.fingerprint, context, complete: true, state: snapshot.state, files: snapshot.files };
+    return { context, state: snapshot.state };
 }
 /**
  * 自動スコープで dirty と判定した target に、判定に使った完全 snapshot を結び付ける。
@@ -570,7 +575,7 @@ export function collectReviewContext(cwd, target, options = {}) {
         diffBytes = Buffer.byteLength(snapshot.context);
         includeDiff = true;
         details = {
-            mode: "working-tree", fingerprint: snapshot.fingerprint,
+            mode: "working-tree",
             summary: `Reviewing ${state.staged.length} staged, ${state.unstaged.length} unstaged, and ${state.untracked.length} untracked file(s).`,
             content: snapshot.context, changedFiles: listUniqueFiles(state.staged, state.unstaged, state.untracked)
         };

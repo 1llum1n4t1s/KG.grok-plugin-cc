@@ -163,10 +163,11 @@ export function parseAttributeRecords(records: string[]):
  * core.autocrlf が有効なときの、通常 UTF-8 テキストの作業ツリー内容を Git の clean 形（LF）にする。
  * Git v2.55.0 convert.c: convert_attrs の AUTO、crlf_to_git、has_crlf_in_index。
  * この範囲は gather_stats の nonprintable=0 なので convert_is_binary=false と証明できる。
- * 混在改行・bare CR・index CRLF・バイナリ相当は未対応として理由コードで返す。
+ * Git は CRLF と LF の混在でも CRLF だけを LF にするので同じ結果を返す。単独 CR があると Git は
+ * バイナリとみなして変換しないため、index CRLF・バイナリ相当とともに未対応として理由コードで返す。
  */
 export function toGitCleanForm(bytes: Buffer, indexedBytes: Buffer):
-  { ok: boolean; reason?: "binary_conversion" | "crlf_index" | "mixed_eol"; bytes?: Buffer } {
+  { ok: boolean; reason?: "binary_conversion" | "crlf_index" | "bare_cr"; bytes?: Buffer } {
   const ordinaryText = (content: Buffer) => {
     const text = content.toString("utf8");
     if (!Buffer.from(text, "utf8").equals(content) || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text)) return null;
@@ -177,8 +178,7 @@ export function toGitCleanForm(bytes: Buffer, indexedBytes: Buffer):
   if (indexedText.includes("\r")) return { ok: false, reason: "crlf_index" };
   const text = ordinaryText(bytes);
   if (text === null) return { ok: false, reason: "binary_conversion" };
-  const withoutPairs = text.replace(/\r\n/g, "");
-  if (withoutPairs.includes("\r") || (text.includes("\r\n") && withoutPairs.includes("\n"))) return { ok: false, reason: "mixed_eol" };
+  if (/\r(?!\n)/.test(text)) return { ok: false, reason: "bare_cr" };
   return { ok: true, bytes: text.includes("\r\n") ? Buffer.from(text.replace(/\r\n/g, "\n"), "utf8") : bytes };
 }
 

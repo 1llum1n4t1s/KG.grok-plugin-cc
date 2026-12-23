@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -6,7 +6,7 @@ import { buildReviewPrompt, displayTargetLabel, errorDiagnostic, imagineEntitlem
 import { readStdinIfPiped } from "./lib/fs.mjs";
 import { collectReviewContext, resolveReviewTarget } from "./lib/git.mjs";
 import { EFFORT_NOT_APPLIED, getGrokAuthStatus, parseStructuredOutput, readOutputSchema, runGrokImagine, runGrokReview, runGrokTurn } from "./lib/grok.mjs";
-import { assertImagineAspect, copySessionImages, imagineBilling, isMissingImageEntitlement, partitionSessionImages, resolveImageModels, resolveImagineOutput, withImageModelEnv } from "./lib/imagine.mjs";
+import { assertImagineAspect, assertImagineOutputAvailable, copySessionImages, imagineBilling, isMissingImageEntitlement, partitionSessionImages, resolveImageModels, resolveImagineOutput, withImageModelEnv } from "./lib/imagine.mjs";
 import { t } from "./lib/i18n.mjs";
 import { loadPromptTemplate, interpolateTemplate } from "./lib/prompts.mjs";
 import { renderReviewResult, validateReviewResultShape } from "./lib/render.mjs";
@@ -51,7 +51,11 @@ async function main() {
     if (["status", "result", "cancel", "state-lock", "task-resume-candidate"].includes(command))
         disabled(command);
     if (command === "setup") {
-        const { options, positionals } = parse(argv, ["cwd"], ["json", "enable-review-gate", "disable-review-gate"]);
+        const { options, positionals, help } = parse(argv, ["cwd"], ["json", "enable-review-gate", "disable-review-gate"]);
+        if (help) {
+            console.log(usage());
+            return;
+        }
         if (options["enable-review-gate"] || options["disable-review-gate"])
             disabled("automatic review gate");
         if (positionals.length)
@@ -64,7 +68,11 @@ async function main() {
         return;
     }
     if (["review", "adversarial-review", "audit"].includes(command)) {
-        const { options, positionals } = parse(argv, ["base", "scope", "model", "cwd", "language"], ["json", "background", "wait"]);
+        const { options, positionals, help } = parse(argv, ["base", "scope", "model", "cwd", "language"], ["json", "background", "wait"]);
+        if (help) {
+            console.log(usage());
+            return;
+        }
         if (options.background)
             disabled("--background");
         const cwd = path.resolve(options.cwd ?? process.cwd());
@@ -91,7 +99,11 @@ async function main() {
         return;
     }
     if (command === "task") {
-        const { options, positionals } = parse(argv, ["model", "effort", "cwd", "prompt-file"], ["json", "write", "resume", "resume-last", "fresh", "stop-gate", "background", "wait"]);
+        const { options, positionals, help } = parse(argv, ["model", "effort", "cwd", "prompt-file"], ["json", "write", "resume", "resume-last", "fresh", "stop-gate", "background", "wait"]);
+        if (help) {
+            console.log(usage());
+            return;
+        }
         for (const flag of ["resume", "resume-last", "stop-gate", "background"])
             if (options[flag])
                 disabled(`--${flag}`);
@@ -108,7 +120,11 @@ async function main() {
         return;
     }
     if (command === "imagine") {
-        const { options, positionals } = parse(argv, ["model", "effort", "cwd", "prompt-file", "output", "aspect", "image-model", "image-edit-model"], ["json", "write", "allow-api-billing", "resume", "resume-last", "fresh", "stop-gate", "background", "wait"]);
+        const { options, positionals, help } = parse(argv, ["model", "effort", "cwd", "prompt-file", "output", "aspect", "image-model", "image-edit-model"], ["json", "write", "allow-api-billing", "resume", "resume-last", "fresh", "stop-gate", "background", "wait"]);
+        if (help) {
+            console.log(usage());
+            return;
+        }
         for (const flag of ["resume", "resume-last", "stop-gate", "background"])
             if (options[flag])
                 disabled(`--${flag}`);
@@ -131,6 +147,7 @@ async function main() {
             process.exitCode = 1;
             return;
         }
+        assertImagineOutputAvailable(destination);
         const aspectInstruction = options.aspect
             ? `Set aspect_ratio to "${options.aspect}" on the image tool.`
             : "Set aspect_ratio only when the user request names one.";

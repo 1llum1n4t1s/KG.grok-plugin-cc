@@ -69,7 +69,8 @@ function standardSupervisor({ acknowledge = true, malformed = false, closeNatura
             socket.end(JSON.stringify({ nonce: config.Nonce, state: "stopped", exitCode: 0 }) + "\n");
         socket.on("data", () => {
             const respond = () => {
-                if (socket.destroyed)
+                // 停止を報告して送信側を閉じた後に close 要求が届くことがある。
+                if (socket.destroyed || socket.writableEnded)
                     return;
                 if (malformed)
                     socket.write("invalid\n");

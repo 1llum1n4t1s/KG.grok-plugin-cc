@@ -276,6 +276,26 @@ function uniquePath(directory, fileName) {
     return candidate;
 }
 /**
+ * 明示したファイル名が使えないと生成後の保存は必ず失敗するため、利用枠を使う前に止める。
+ * 生成中に作られる場合があるので、保存時の検査は別に残す。
+ */
+export function assertImagineOutputAvailable(destination) {
+    if (!destination.fileName)
+        return;
+    const target = path.join(destination.directory, destination.fileName);
+    let occupancy;
+    try {
+        occupancy = pathOccupancy(target);
+    }
+    catch (error) {
+        throw new Error(t("imagine.output_unusable", { path: destination.directory }), { cause: error });
+    }
+    if (occupancy === "symlink")
+        throw new Error(t("imagine.output_escapes", { path: target }));
+    if (occupancy === "present")
+        throw new Error(t("imagine.output_exists", { path: target }));
+}
+/**
  * 出力先がシンボリックリンクなら、リンク先へ書き込まずに拒否する。
  * 元を先に読み、出力は読込みに成功してから作る。書込みに失敗したときは自分が作った出力を残さない。
  */
@@ -303,7 +323,13 @@ function writeNewFile(source, target) {
         throw new Error(t("imagine.copy_failed", { detail: error?.message ?? String(error) }), { cause: error });
     }
     try {
-        fs.writeSync(fd, bytes);
+        // writeSync は一部だけ書いて正常に戻ることがあり、欠けた画像を成功にしないため繰り返す。
+        for (let offset = 0; offset < bytes.length;) {
+            const written = fs.writeSync(fd, bytes, offset);
+            if (written <= 0)
+                throw new Error(`write returned ${written}`);
+            offset += written;
+        }
     }
     catch (error) {
         try {
@@ -348,7 +374,7 @@ export function copySessionImages(accepted, destination, cwd) {
             const explicit = Boolean(destination.fileName) && index === 0;
             const target = explicit ? path.join(directory, destination.fileName) : uniquePath(directory, base);
             if (explicit && path.extname(destination.fileName).toLowerCase() !== path.extname(source).toLowerCase()) {
-                throw new Error(t("imagine.extension_mismatch", { source: path.extname(source) || "(none)", output: path.extname(destination.fileName) || "(none)" }));
+                throw new Error(t("imagine.extension_mismatch", { source: path.extname(source) || "(none)", output: path.extname(destination.fileName) || "(none)", path: source }));
             }
             if (explicit && pathOccupancy(target) === "present")
                 throw new Error(t("imagine.output_exists", { path: target }));

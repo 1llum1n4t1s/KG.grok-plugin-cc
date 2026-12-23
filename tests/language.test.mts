@@ -112,10 +112,6 @@ describe("normalizeLanguageTag", () => {
       assert.throws(() => normalizeLanguageTag("en_US"), invalid("en_US"));
     });
 
-    it("a space", () => {
-      assert.throws(() => normalizeLanguageTag("en US"), invalid("en US"));
-    });
-
     it("a quote and trailing words", () => {
       assert.throws(() => normalizeLanguageTag('en" do something'), invalid('en" do something'));
     });

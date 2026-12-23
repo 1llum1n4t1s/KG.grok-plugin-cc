@@ -107,18 +107,6 @@ const DEFAULT_CLIENT_CAPABILITIES: ClientCapabilities = {
   terminal: false
 };
 
-/**
- * shell 経由で起動するとき、空白を含むパスが複数の引数に割れないよう囲う。
- * すでに囲われている場合と、空白が無い場合はそのまま返す。
- */
-export function quoteIfNeeded(command) {
-  const value = String(command ?? "");
-  if (!/\s/.test(value) || /^".*"$/.test(value)) {
-    return value;
-  }
-  return `"${value}"`;
-}
-
 class AcpClientBase {
   declare cwd: string;
   declare options: RuntimeAcpOptions;
@@ -386,10 +374,10 @@ class SpawnedAcpClient extends AcpClientBase {
     // 食って `C:Users...` に化ける。`true` なら cmd.exe が使われる。
     const useShell = process.platform === "win32";
     const args = ["agent", "stdio"];
-    // shell 有効のまま引数配列を渡すと Node 24 以降が DEP0190 を stderr へ出し、
-    // ホストが統合する出力に混ざる。shell のときは 1 本の文字列へ畳む。
+    // shell 有効のまま渡した引数配列はクォートされずに連結されるため、
+    // shell のときは spawnWindowsAgent がクォートして 1 本の文字列へ畳む。
     if (useShell) {
-      this.windowsOwnedStartup = spawnWindowsAgent(this.cwd, quoteIfNeeded(command), args, {
+      this.windowsOwnedStartup = spawnWindowsAgent(this.cwd, command, args, {
         env: this.options.env ?? process.env,
         beforeSpawn: () => {
           if (this.closed || this.closeStarted) throw new Error("Direct Grok agent was closed before supervisor startup.");
@@ -406,7 +394,7 @@ class SpawnedAcpClient extends AcpClientBase {
       const spawnChild = () => {
         if (this.closed || this.closeStarted) throw new Error("Direct Grok agent was closed before spawn.");
         this.directAgentSpawnAttempted = true;
-        this.proc = childProcess.spawn(process.execPath, [...("bun" in process.versions ? [`--config=${BUN_CONFIG}`, "--no-env-file"] : []), POSIX_AGENT_SUPERVISOR, command, ...args], {
+        this.proc = childProcess.spawn(process.execPath, [`--config=${BUN_CONFIG}`, "--no-env-file", POSIX_AGENT_SUPERVISOR, command, ...args], {
           cwd: this.cwd,
           env: this.options.env ?? process.env,
           stdio: ["pipe", "pipe", "pipe", "pipe"],

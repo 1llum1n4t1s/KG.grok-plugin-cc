@@ -52,11 +52,9 @@ GrokAcpClient.connectForeground = async (...args) => {
   return client;
 };`;
         const injectedPreload = path.join(fake.binDir, "unconfirmed-preload.mjs");
-        if (process.versions.bun)
-            fs.writeFileSync(injectedPreload, injection);
-        const injectedEnv = process.versions.bun ? env : { ...env, NODE_OPTIONS: `--import=${`data:text/javascript,${encodeURIComponent(injection)}`}` };
-        const injectedArgs = process.versions.bun ? ["--no-env-file", "--preload", injectedPreload, cli] : [cli];
-        const invokeUnconfirmed = args => spawnSync(process.execPath, [...injectedArgs, ...args], { cwd: workspace, env: injectedEnv, encoding: "utf8", timeout: 15000 });
+        fs.writeFileSync(injectedPreload, injection);
+        const injectedArgs = ["--no-env-file", "--preload", injectedPreload, cli];
+        const invokeUnconfirmed = args => spawnSync(process.execPath, [...injectedArgs, ...args], { cwd: workspace, env, encoding: "utf8", timeout: 15000 });
         fs.writeFileSync(env.FAKE_GROK_SCENARIO, JSON.stringify({ replies: [{ text: output }] }));
         const unconfirmedReview = invokeUnconfirmed(["audit", "--json"]);
         assert.equal(unconfirmedReview.status, 1, unconfirmedReview.stderr);
@@ -84,13 +82,12 @@ GrokAcpClient.connectForeground = async (...args) => {
   return client;
 };`;
         const failurePreload = path.join(fake.binDir, "rpc-failure-preload.mjs");
-        if (process.versions.bun)
-            fs.writeFileSync(failurePreload, failureInjection);
-        const failureEnv = { ...env, ...(process.versions.bun ? {} : { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(failureInjection)}` }),
+        fs.writeFileSync(failurePreload, failureInjection);
+        const failureEnv = { ...env,
             TEST_RPC_DATA: JSON.stringify({ message: "API error (status 402 Payment Required): Grok Build usage balance exhausted", http_status: 402 }),
             // 利用枠不足の案内は表示言語で出る。ここでは日本語の辞書を確認する。
             GROK_PLUGIN_LANGUAGE: "ja" };
-        const failureArgs = process.versions.bun ? ["--no-env-file", "--preload", failurePreload, cli] : [cli];
+        const failureArgs = ["--no-env-file", "--preload", failurePreload, cli];
         const invokeFailure = (args, envOverride = failureEnv) => spawnSync(process.execPath, [...failureArgs, ...args], { cwd: workspace, env: envOverride, encoding: "utf8", timeout: 15000 });
         for (const args of [["audit"], ["task", "inspect"], ["imagine", "--allow-api-billing", "a red cube"]]) {
             const response = invokeFailure(args);

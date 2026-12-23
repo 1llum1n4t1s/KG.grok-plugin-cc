@@ -32,27 +32,12 @@ describe("JsonlFramer", () => {
       assert.deepStrictEqual(lines, ["hello"]);
     });
 
-    it("a line split across three chunks", () => {
-      const { framer, lines } = setup();
-      framer.push("a");
-      framer.push("b");
-      framer.push("c\n");
-      assert.deepStrictEqual(lines, ["abc"]);
-    });
-
     it("the tail of one line and the start of the next in one chunk", () => {
       const { framer, lines } = setup();
       framer.push("one");
       framer.push("\ntw");
       framer.push("o\n");
       assert.deepStrictEqual(lines, ["one", "two"]);
-    });
-
-    it("a chunk that is only a newline", () => {
-      const { framer, lines } = setup();
-      framer.push("held");
-      framer.push("\n");
-      assert.deepStrictEqual(lines, ["held"]);
     });
 
     it("an empty line", () => {

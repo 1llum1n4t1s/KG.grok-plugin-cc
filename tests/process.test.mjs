@@ -1,7 +1,10 @@
+import childProcess from "node:child_process";
 import fs from "node:fs";
+import path from "node:path";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { performance } from "node:perf_hooks";
+import { getGrokAvailability } from "../plugins/grok/scripts/lib/grok.mjs";
+import { makeTempDir, removeTempFixture, writeExecutable } from "./helpers.mjs";
 import { binaryAvailable, buildShellCommand, formatCommandFailure, getProcessSnapshot, quoteShellArgument, runCommand } from "../plugins/grok/scripts/lib/process.mjs";
 import { windowsHelperPath } from "../plugins/grok/scripts/lib/windows-helper.mjs";
 const FILETIME = "134000000000000001";
@@ -120,6 +123,21 @@ describe("binaryAvailable", () => {
         assert.equal(result.available, false);
         assert.match(result.detail, /ETIMEDOUT/);
     });
+    // Windows ではシグナル終了を実プロセスで作れないため、spawnSync を差し替える。
+    it("a signal termination is not a success", (t) => {
+        t.mock.method(childProcess, "spawnSync", () => ({ status: null, signal: "SIGKILL", stdout: "1.2.3", stderr: "" }));
+        assert.deepEqual(binaryAvailable(NODE, ["--version"], SHELLESS), { available: false, detail: "signal SIGKILL" });
+    });
+});
+describe("GROK_BIN", () => {
+    it("a path containing spaces is launched", (t) => {
+        const directory = makeTempDir("grok bin space-");
+        t.after(() => removeTempFixture(directory, { recursive: true, force: true }));
+        const windows = process.platform === "win32";
+        const bin = path.join(directory, windows ? "grok.cmd" : "grok");
+        writeExecutable(bin, windows ? "@echo off\r\necho grok 1.0.0\r\n" : "#!/bin/sh\necho grok 1.0.0\n");
+        assert.deepEqual(getGrokAvailability(directory, { ...process.env, GROK_BIN: bin }), { available: true, bin, version: "grok 1.0.0" });
+    });
 });
 describe("formatCommandFailure", () => {
     const base = { command: "grok", args: ["run", "--x"], status: 1, signal: null, stdout: "", stderr: "", error: null };
@@ -185,35 +203,11 @@ describe("getProcessSnapshot", () => {
         assert.equal(seen?.options.shell, false);
         assert.equal(seen?.options.maxBuffer, 64 * 1024);
     });
-    it("the full budget bounds the helper timeout", () => {
+    it("the helper timeout is bounded", () => {
         let timeout = 0;
-        const before = performance.now();
         const run = (command, args = [], options = {}) => { timeout = options.timeout; return reply()(command, args); };
         getProcessSnapshot(123, { runCommandImpl: run });
-        const elapsed = performance.now() - before;
-        assert.ok(timeout > 0 && timeout <= 10000);
-        assert.ok(timeout >= 10000 - elapsed - 1);
-    });
-    it("an earlier caller deadline shortens the helper timeout", () => {
-        let timeout = 0;
-        const before = performance.now();
-        const run = (command, args = [], options = {}) => { timeout = options.timeout; return reply()(command, args); };
-        getProcessSnapshot(123, { runCommandImpl: run, processLookupDeadline: before + 400 });
-        const elapsed = performance.now() - before;
-        assert.ok(timeout > 0 && timeout <= 400);
-        assert.ok(timeout >= 400 - elapsed - 1);
-    });
-    it("a later caller deadline does not extend the budget", () => {
-        let timeout = 0;
-        const run = (command, args = [], options = {}) => { timeout = options.timeout; return reply()(command, args); };
-        getProcessSnapshot(123, { runCommandImpl: run, processLookupDeadline: performance.now() + 60000 });
-        assert.ok(timeout <= 10000);
-    });
-    it("an expired deadline never starts the helper", () => {
-        let calls = 0;
-        const run = (() => { calls += 1; throw new Error("expired lookup must not spawn"); });
-        assert.equal(getProcessSnapshot(123, { runCommandImpl: run, processLookupDeadline: performance.now() - 1 }), null);
-        assert.equal(calls, 0);
+        assert.equal(timeout, 10000);
     });
     for (const [name, overrides, outcome] of [
         ["a timeout", { error: Object.assign(new Error("private command line"), { code: "ETIMEDOUT" }) }, "timeout"],

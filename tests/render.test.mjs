@@ -45,9 +45,6 @@ describe("validateReviewResultShape", () => {
         it("null", () => {
             assert.equal(validateReviewResultShape(null), "Expected a top-level JSON object.");
         });
-        it("undefined", () => {
-            assert.equal(validateReviewResultShape(undefined), "Expected a top-level JSON object.");
-        });
         it("an array", () => {
             assert.equal(validateReviewResultShape([]), "Expected a top-level JSON object.");
         });

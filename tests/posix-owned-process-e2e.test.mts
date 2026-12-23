@@ -35,7 +35,7 @@ for (const scenario of ["exit-json", "stop-data", "spawn-error", "group-guard"])
   test(`POSIX supervisor fd3 protocol: ${scenario}`, options, async () => {
     const directory = makeTempDir("grok-posix-protocol-");
     const supervisor = fileURLToPath(new URL("../plugins/grok/scripts/lib/posix-agent-supervisor.mjs", import.meta.url));
-    const runtimeArgs = "bun" in process.versions ? ["--no-env-file"] : [];
+    const runtimeArgs = ["--no-env-file"];
     const code = scenario === "exit-json" ? "process.exit(7)" : "process.stdout.write('ready\\n'); setInterval(() => {}, 1000)";
     const command = scenario === "spawn-error" ? path.join(directory, "missing") : process.execPath;
     const child = spawn(process.execPath, [...runtimeArgs, supervisor, command, ...runtimeArgs, "-e", code], {
@@ -72,7 +72,7 @@ for (const mode of ["normal", "remaining", "write-error", "closed-control"]) {
     const directory = makeTempDir("grok-posix-owned-空 白-");
     fs.writeFileSync(path.join(directory, ".env"), "GROK_DOTENV_PROBE=unexpected\n");
     const executable = path.join(directory, "grok");
-    fs.writeFileSync(executable, `#!/bin/sh\nexec ${quote(process.execPath)} ${"bun" in process.versions ? "--no-env-file " : ""}${quote(fake)} "$@"\n`, { mode: 0o700 });
+    fs.writeFileSync(executable, `#!/bin/sh\nexec ${quote(process.execPath)} --no-env-file ${quote(fake)} "$@"\n`, { mode: 0o700 });
     const env = { ...process.env, GROK_BIN: executable, POSIX_OWNED_FIXTURE: directory, POSIX_OWNED_MODE: mode, TMPDIR: directory, TMP: directory, TEMP: directory };
     let client, agent, grandchild;
     const originalKill = process.kill;
