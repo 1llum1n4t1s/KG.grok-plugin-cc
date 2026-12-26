@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.2.7
+
 - Fixed: when an `/grok:imagine` turn did not finish but the image had already been generated, it reported that no image was returned. It now says where the image remains (also listed in `unsavedPaths` with `--json`), so you do not have to spend quota generating it again.
 - Added `/grok:video` (companion `video` subcommand), which generates one short MP4 with Grok Build's `reference_to_video` tool and copies it into `grok-video/` or `--output`. It takes `--duration` (1-15, default 8), `--resolution` (480p or 720p), `--aspect`, `--first-frame`, and `--last-frame`, and never regenerates on failure. At least one of `--first-frame` and `--last-frame` is required. A refusal caused by the Zero Data Retention privacy setting is reported as `video-zdr-blocked`; change it with `/privacy` in grok. `/grok:imagine` behaves as before.
 
