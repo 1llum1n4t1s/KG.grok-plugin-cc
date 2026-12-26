@@ -7,7 +7,7 @@
 | 構成 | 責務 |
 | --- | --- |
 | `plugins/grok/commands/`、`agents/`、`claude-skills/` | Claude Code の入口と専用 helper。`commands/` は利用者が起動したスキルの工程からも使えるよう、モデルからの呼出しを許可し（`disable-model-invocation` を付けない）、使う条件を各 `description` に書く |
-| `plugins/grok/codex-skills/` | Codex の公開入口。Codex の manifest だけがこのディレクトリを指す。Claude Code は既定の `skills/` も読むうえ、プラグイン skill の `disable-model-invocation` を無視するため、Codex 用入口は既定の `skills/` に置かない。`disable-model-invocation: true` は Codex が自動呼出ししないための指定として残す。例外の `grok-imagine-runtime` は他の工程から画像を生成するためにモデルが呼び出す skill で、この指定を持たず、Claude 専用 helper と同じ名前・契約を Codex の実行契約で記述する |
+| `plugins/grok/codex-skills/` | Codex の公開入口。Codex の manifest だけがこのディレクトリを指す。Claude Code は既定の `skills/` も読むうえ、プラグイン skill の `disable-model-invocation` を無視するため、Codex 用入口は既定の `skills/` に置かない。`disable-model-invocation: true` は Codex が自動呼出ししないための指定として残す。例外の `grok-imagine-runtime` と `grok-video-runtime` は他の工程から画像・動画を生成するためにモデルが呼び出す skill で、この指定を持たず、Claude 専用 helper と同じ名前・契約を Codex の実行契約で記述する |
 | `plugins/grok/scripts/grok-companion.mjs` | CLI 引数、対象とプロンプト、前景実行と結果表示 |
 | `plugins/grok/scripts/lib/companion-logic.mjs` | 引数の解釈・モデル別名・診断・レビュープロンプトの組み立て。I/O なし |
 | `plugins/grok/scripts/lib/grok.mjs` と ACP 関連 | Grok の新規プロセスへの直接接続、権限と結果 |

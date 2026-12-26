@@ -560,3 +560,44 @@ test("an invalid image model ID fails before Grok starts", () => {
     removeTempFixture(fake.binDir, { recursive: true, force: true });
   }
 });
+
+test("imagine also reports an image that was cut off before its path was reported", () => {
+  const home = makeTempDir("grok-imagine-home-");
+  const first = sessionImage(home);
+  const second = sessionImage(home, "fake-session-1", "2.jpg");
+  const fake = installFakeGrok({ replies: [{ updates: imageUpdates(first), text: "", stopReason: "cancelled" }] });
+  const cwd = makeTempDir("grok-imagine-cwd-");
+  try {
+    const result = imagine(["imagine", "--json", "--allow-api-billing", "cube"], { ...fake.env, HOME: home, USERPROFILE: home }, cwd);
+    assert.equal(result.status, 1, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout).unsavedPaths.map((file: string) => fs.realpathSync(file)), [first, second].map((file) => fs.realpathSync(file)));
+  } finally {
+    for (const directory of [cwd, home, fake.binDir]) removeTempFixture(directory, { recursive: true, force: true });
+  }
+});
+
+// 失敗条件: 生成済みの画像があるのに「無い」と報告し、作り直しで利用枠を二重に使わせる。
+for (const [label, reported] of [["reported", true], ["unreported", false]] as const) {
+  test(`imagine says where the ${label} image remains when the turn does not finish`, () => {
+    const home = makeTempDir("grok-imagine-home-");
+    const source = sessionImage(home);
+    const fake = installFakeGrok({ replies: [{ updates: reported ? imageUpdates(source) : [], text: "", stopReason: "cancelled" }] });
+    const cwd = makeTempDir("grok-imagine-cwd-");
+    const env = { ...fake.env, HOME: home, USERPROFILE: home };
+    try {
+      const json = imagine(["imagine", "--json", "--allow-api-billing", "cube"], env, cwd);
+      assert.equal(json.status, 1, json.stderr);
+      const payload = JSON.parse(json.stdout);
+      assert.deepEqual(payload.images, []);
+      assert.deepEqual(payload.unsavedPaths.map((file: string) => fs.realpathSync(file)), [fs.realpathSync(source)]);
+      assert.match(payload.error.guidance, /remains at/);
+      const plain = imagine(["imagine", "--allow-api-billing", "cube"], env, cwd);
+      assert.equal(plain.status, 1);
+      assert.match(plain.stdout, /remains at/);
+      assert.doesNotMatch(plain.stdout + plain.stderr, /did not return a generated image/);
+      assert.equal(fs.existsSync(path.join(cwd, "grok-imagine")), false);
+    } finally {
+      for (const directory of [cwd, home, fake.binDir]) removeTempFixture(directory, { recursive: true, force: true });
+    }
+  });
+}

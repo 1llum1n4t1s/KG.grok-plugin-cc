@@ -30,11 +30,12 @@ Enable auto-update under `/plugin` > **Marketplaces** > `kagayoi-grok` (off by d
 
 ## Commands
 
-Claude Code exposes `/grok:review`, `/grok:adversarial-review`, `/grok:audit`, `/grok:imagine`, `/grok:rescue`, `/grok:x`, and `/grok:setup`. In Codex, select the matching `grok:source-command-<name>` skill. Review, audit, and X search are read-only; rescue can request edits. Run `/grok:setup` when installation or authentication fails.
+Claude Code exposes `/grok:review`, `/grok:adversarial-review`, `/grok:audit`, `/grok:imagine`, `/grok:video`, `/grok:rescue`, `/grok:x`, and `/grok:setup`. In Codex, select the matching `grok:source-command-<name>` skill. Review, audit, and X search are read-only; rescue can request edits. Run `/grok:setup` when installation or authentication fails.
 
 - `/grok:review --scope working-tree` reviews local changes on Windows (`auto` and `working-tree` need a complete safe snapshot and fail without one). On macOS/Linux use `--scope branch` or `--base <ref>` for committed changes; uncommitted changes are excluded from the diff.
 - `/grok:audit authentication` focuses a whole-repository audit. `/grok:rescue <task>` delegates a task. Review, adversarial review, and audit accept `--language <BCP 47 tag>`.
 - `/grok:imagine <description>` copies the generated image into `grok-imagine/` in the workspace, or into `--output <path>` inside it. With `grok login` it uses the subscription's shared weekly usage pool. When `XAI_API_KEY` is set, it stops until `--allow-api-billing` is passed: API images are billed at xAI rates (from $0.04/img for `grok-imagine-image-2.0`).
+- `/grok:video --first-frame <path> <description>` generates one short video (8 seconds, 720p by default) and copies the MP4 into `grok-video/` in the workspace, or to `--output <name>` inside it. `--duration <1-15>`, `--resolution <480p|720p>`, `--aspect <1:1|16:9|9:16|4:3|3:4|3:2|2:3>`, `--first-frame`, `--last-frame` set the clip; frame images are absolute paths inside the workspace. Billing follows `/grok:imagine`, including `--allow-api-billing`. It never regenerates on its own; if the Zero Data Retention setting refuses it, change that with `/privacy` in grok. At least one of `--first-frame` / `--last-frame` is required.
 
 Each invocation runs a new Grok session in the foreground and returns its result directly; continue a conversation in Grok itself. Automatic reviews and the former status, result, cancel, and task-resume commands are not supported.
 

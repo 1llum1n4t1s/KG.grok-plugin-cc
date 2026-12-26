@@ -13,3 +13,5 @@ Do not pass `--write`. This command only copies generated images into the worksp
 Subscription sign-in (`grok login`, no `XAI_API_KEY`) draws image generation from the account's shared weekly usage pool. If `XAI_API_KEY` is set, the companion stops until `--allow-api-billing` is present, because images are billed at xAI API rates instead of that pool. Do not add `--allow-api-billing` unless the user explicitly accepted that charge in this task.
 
 A non-zero exit or a `status` other than completed, including `usage-balance-exhausted`, `image-entitlement-missing`, and `api-billing-required`, is a failure: report it with the stderr diagnostics and do not claim an image was saved.
+
+If the result names an `unsavedPaths` file, or stderr says the image remains in Grok's session directory, copy that file instead of generating again.

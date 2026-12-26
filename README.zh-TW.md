@@ -30,11 +30,12 @@ codex plugin add grok@kagayoi-grok
 
 ## 指令
 
-Claude Code 提供 `/grok:review`、`/grok:adversarial-review`、`/grok:audit`、`/grok:imagine`、`/grok:rescue`、`/grok:x` 與 `/grok:setup`。在 Codex 中，請選擇對應的 `grok:source-command-<name>` skill。審查、稽核與 X 搜尋為唯讀；rescue 可以請求編輯。安裝或驗證失敗時，請執行 `/grok:setup`。
+Claude Code 提供 `/grok:review`、`/grok:adversarial-review`、`/grok:audit`、`/grok:imagine`、`/grok:video`、`/grok:rescue`、`/grok:x` 與 `/grok:setup`。在 Codex 中，請選擇對應的 `grok:source-command-<name>` skill。審查、稽核與 X 搜尋為唯讀；rescue 可以請求編輯。安裝或驗證失敗時，請執行 `/grok:setup`。
 
 - `/grok:review --scope working-tree` 在 Windows 上審查本機變更（`auto` 與 `working-tree` 需要完整的安全快照，否則會失敗）。在 macOS/Linux 上，對已提交的變更請使用 `--scope branch` 或 `--base <ref>`；未提交的變更不包含在 diff 中。
 - `/grok:audit authentication` 將整個儲存庫的稽核聚焦於特定主題。`/grok:rescue <task>` 用於委派任務。審查、對抗式審查與稽核接受 `--language <BCP 47 tag>`。
 - `/grok:imagine <description>` 會將產生的影像複製到工作區的 `grok-imagine/`，或複製到工作區內的 `--output <path>`。使用 `grok login` 時，會消耗訂閱共用的每週使用額度。設定了 `XAI_API_KEY` 時，在傳入 `--allow-api-billing` 之前會停止：API 影像依 xAI 的費率計費（`grok-imagine-image-2.0` 起價為 $0.04/張）。
+- `/grok:video --first-frame <path> <description>` 產生一部短影片（預設 8 秒、720p），並將 MP4 複製到工作區內的 `grok-video/` 或工作區內的 `--output <name>`。可用 `--duration <1-15>`, `--resolution <480p|720p>`, `--aspect <1:1|16:9|9:16|4:3|3:4|3:2|2:3>`, `--first-frame`, `--last-frame` 設定；影格影像須為工作區內檔案的絕對路徑。計費方式與 `/grok:imagine` 相同（包括 `--allow-api-billing`）。不會自動重新產生；若因 Zero Data Retention 設定遭拒，請在 grok 中使用 `/privacy` 變更。 `--first-frame` 與 `--last-frame` 至少需要指定一個。
 
 每次呼叫都會在前景執行一個新的 Grok 工作階段並直接回傳結果；如需繼續對話，請在 Grok 本身中進行。不支援自動審查，以及原先的 status、result、cancel 與任務恢復指令。
 

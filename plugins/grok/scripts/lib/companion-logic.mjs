@@ -62,15 +62,29 @@ export function imagineEntitlementDiagnostic(result, diagnostic, entitlement) {
     return { message: result.error?.message ?? result.finalMessage ?? t("diag.image_entitlement"), rpcCode: result.error?.rpcCode ?? null, data: diagnostic?.data ?? null,
         classification: "image-entitlement-missing", guidance: t("diag.image_entitlement") };
 }
+// video の第 1 段。プライバシー設定（ZDR）の拒否は利用者にしか直せないため固有の分類にする。
+export function videoPrivacyDiagnostic(result, diagnostic, blocked) {
+    if (diagnostic?.classification || !blocked)
+        return diagnostic;
+    return { message: result.error?.message ?? (result.finalMessage || t("video.zdr_blocked")), rpcCode: result.error?.rpcCode ?? null, data: diagnostic?.data ?? null,
+        classification: "video-zdr-blocked", guidance: t("video.zdr_blocked") };
+}
 // imagine 診断の最終段（コピー後）。優先順は RPC 分類 → 画像権限（第 1 段）→ 信頼できないパス → 画像なし → コピー途中の失敗。
-export function imagineFinalDiagnostic({ result, diagnostic, entitlement, turnFailed, savedCount, rejectedCount, copyFailure }) {
+export function imagineFinalDiagnostic({ result, diagnostic, entitlement, turnFailed, savedCount, rejectedCount, copyFailure, video = false, unsavedPath = null }) {
+    const untrusted = () => video ? t("video.untrusted_path") : t("imagine.untrusted_path");
+    const missing = () => video ? t("video.no_video") : t("imagine.no_image");
     let next = diagnostic;
     if (!savedCount && rejectedCount && !next?.classification) {
-        next = { ...(next ?? { message: t("imagine.untrusted_path"), rpcCode: null, data: null }), classification: "untrusted-image-path", guidance: t("imagine.untrusted_path") };
+        next = { ...(next ?? { message: untrusted(), rpcCode: null, data: null }), classification: video ? "untrusted-video-path" : "untrusted-image-path", guidance: untrusted() };
     }
     const succeeded = !turnFailed && !entitlement && savedCount > 0;
+    // 生成済みでコピーしていない出力があるときは「無い」と言わず、残っている場所を伝える。
+    if (unsavedPath && !next?.guidance) {
+        const left = video ? t("video.left_in_session", { path: unsavedPath }) : t("imagine.left_in_session", { path: unsavedPath });
+        next = { ...(next ?? { message: result.error?.message ?? left, rpcCode: null, data: null }), guidance: left };
+    }
     if (!succeeded && !next?.guidance && !result.error) {
-        next = { ...(next ?? { message: t("imagine.no_image"), rpcCode: null, data: null }), guidance: savedCount ? undefined : t("imagine.no_image") };
+        next = { ...(next ?? { message: missing(), rpcCode: null, data: null }), guidance: savedCount ? undefined : missing() };
     }
     // 1 枚以上保存できていれば成功のまま、途中で打ち切った理由を診断に残す。
     if (succeeded && copyFailure && !next) {

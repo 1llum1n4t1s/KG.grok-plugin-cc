@@ -277,6 +277,15 @@ rl.on("line", (line) => {
       return;
     }
     const denied = outcome !== "selected" || optionId !== "allow";
+    // 許可の後にもう一度権限を求めるシナリオ。
+    if (!denied && reply.thenRequestPermissionFor) {
+      pendingReply = { id, reply: { ...reply, thenRequestPermissionFor: undefined }, sessionId, kind };
+      send({ jsonrpc: "2.0", id: 9500, method: "session/request_permission", params: {
+        sessionId, toolCall: { toolCallId: "call-2", ...reply.thenRequestPermissionFor },
+        options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "reject", name: "Reject", kind: "reject_once" }]
+      } });
+      return;
+    }
     emitReply(id, sessionId, denied ? (reply.onDenied ?? { text: "denied", stopReason: "cancelled" }) : reply);
     return;
   }

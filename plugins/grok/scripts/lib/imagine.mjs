@@ -21,6 +21,14 @@ const IMAGE_EXT = /\.(?:png|jpe?g|webp|gif)$/i;
 const PROSE_IMAGE_PATH = /(?:\\\\[?]\\|[A-Za-z]:\\|\/)[^\r\n"<>|]+?\.(?:png|jpe?g|webp|gif)(?!\w)/gi;
 const VIDEO_VARIANT = /^(?:ImageToVideo|ReferenceToVideo|VideoGen)$/;
 const VIDEO_TITLE = /^(?:image_to_video|video_gen|reference_to_video|image-to-video:|imagine-video:)/i;
+export const IMAGE_MEDIA = {
+    folder: "images",
+    extension: IMAGE_EXT,
+    defaultDirectory: "grok-imagine",
+    maxBytes: MAX_IMAGE_BYTES,
+    copyFailed: (detail) => t("imagine.copy_failed", { detail }),
+    isContent: () => true
+};
 /** Windows の拡張長プレフィックス `\\?\` を、実ファイルを開くパスから外す。 */
 export function cleanExtendedPath(value) {
     return value.startsWith("\\\\?\\") ? value.slice(4) : value;
@@ -149,11 +157,11 @@ export function grokSessionsRoot(env) {
  * セッション ID の直下の images だけを対象にする。過去セッションやシンボリックリンクはコピーしない。
  * 公開されている配置は ~/.grok/sessions/<cwd>/<sessionId>/images/<file> である。
  */
-export function isGrokSessionImage(filePath, env, sessionId) {
+export function isGrokSessionImage(filePath, env, sessionId, media = IMAGE_MEDIA) {
     if (!sessionId)
         return false;
     const cleaned = cleanExtendedPath(filePath);
-    if (!path.isAbsolute(cleaned) || !IMAGE_EXT.test(cleaned))
+    if (!path.isAbsolute(cleaned) || !media.extension.test(cleaned))
         return false;
     let listed;
     try {
@@ -178,7 +186,39 @@ export function isGrokSessionImage(filePath, env, sessionId) {
         return false;
     const parts = relative.split(path.sep);
     const sid = parts.indexOf(sessionId);
-    return sid >= 0 && parts[sid + 1] === "images" && parts.length > sid + 2;
+    return sid >= 0 && parts[sid + 1] === media.folder && parts.length > sid + 2;
+}
+/**
+ * 今回のセッションの出力フォルダーにあるファイルを番号順に返す。過去セッションは見ない。
+ * ~/.grok/sessions/<cwd>/<sessionId>/<folder>/<file>
+ */
+export function findSessionFiles(env, sessionId, media) {
+    const accepted = [];
+    const rejected = [];
+    // セッション ID はディレクトリ名 1 つとしてだけ扱う。
+    if (!sessionId || sessionId === "." || sessionId === ".." || /[\\/]/.test(sessionId))
+        return { accepted, rejected };
+    const list = (directory) => {
+        try {
+            return fs.readdirSync(directory);
+        }
+        catch (error) {
+            if (error?.code === "ENOENT" || error?.code === "ENOTDIR")
+                return [];
+            throw error;
+        }
+    };
+    const root = grokSessionsRoot(env);
+    for (const group of list(root)) {
+        const directory = path.join(root, group, sessionId, media.folder);
+        for (const name of list(directory).sort((a, b) => a.localeCompare(b, "en", { numeric: true }))) {
+            if (!media.extension.test(name))
+                continue;
+            const file = path.join(directory, name);
+            (isGrokSessionImage(file, env, sessionId, media) ? accepted : rejected).push(file);
+        }
+    }
+    return { accepted, rejected };
 }
 /** 今回のセッション画像と、コピーを拒否する報告を分ける。同じパスは一度だけ扱う。 */
 export function partitionSessionImages(reported, env, sessionId) {
@@ -247,12 +287,12 @@ export function withImageModelEnv(env, models) {
  * 出力先をワークスペース内のディレクトリと、指定されたファイル名に分ける。
  * 画像拡張子が付いていなければディレクトリ、付いていればそのファイル名で保存する。
  */
-export function resolveImagineOutput(cwd, requested) {
-    const spec = requested?.trim() ? requested.trim() : "grok-imagine";
-    const asFile = IMAGE_EXT.test(spec) && !spec.endsWith("/") && !spec.endsWith("\\");
+export function resolveImagineOutput(cwd, requested, media = IMAGE_MEDIA) {
+    const spec = requested?.trim() ? requested.trim() : media.defaultDirectory;
+    const asFile = media.extension.test(spec) && !spec.endsWith("/") && !spec.endsWith("\\");
     const directory = containWorkspacePath(cwd, asFile ? path.dirname(spec) : spec);
     const fileName = asFile ? path.basename(spec) : null;
-    if (!directory || (fileName != null && !IMAGE_EXT.test(fileName)))
+    if (!directory || (fileName != null && !media.extension.test(fileName)))
         throw new Error(t("imagine.output_escapes", { path: spec }));
     return { directory, fileName };
 }
@@ -299,7 +339,7 @@ export function assertImagineOutputAvailable(destination) {
  * 出力先がシンボリックリンクなら、リンク先へ書き込まずに拒否する。
  * 元を先に読み、出力は読込みに成功してから作る。書込みに失敗したときは自分が作った出力を残さない。
  */
-function writeNewFile(source, target) {
+function writeNewFile(source, target, media) {
     const occupancy = pathOccupancy(target);
     if (occupancy === "symlink")
         throw new Error(t("imagine.output_escapes", { path: target }));
@@ -310,8 +350,10 @@ function writeNewFile(source, target) {
         bytes = fs.readFileSync(source);
     }
     catch (error) {
-        throw new Error(t("imagine.copy_failed", { detail: error?.message ?? String(error) }), { cause: error });
+        throw new Error(media.copyFailed(error?.message ?? String(error)), { cause: error });
     }
+    if (!media.isContent(bytes))
+        throw new Error(media.copyFailed(source));
     const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW ?? 0);
     let fd;
     try {
@@ -320,7 +362,7 @@ function writeNewFile(source, target) {
     catch (error) {
         if (error?.code === "ELOOP" || error?.code === "EEXIST")
             throw new Error(t("imagine.output_escapes", { path: target }), { cause: error });
-        throw new Error(t("imagine.copy_failed", { detail: error?.message ?? String(error) }), { cause: error });
+        throw new Error(media.copyFailed(error?.message ?? String(error)), { cause: error });
     }
     try {
         // writeSync は一部だけ書いて正常に戻ることがあり、欠けた画像を成功にしないため繰り返す。
@@ -340,7 +382,7 @@ function writeNewFile(source, target) {
             fs.unlinkSync(target);
         }
         catch { /* 自分が作った不完全な出力の片付けに失敗しても元のエラーを返す。 */ }
-        throw new Error(t("imagine.copy_failed", { detail: error?.message ?? String(error) }), { cause: error });
+        throw new Error(media.copyFailed(error?.message ?? String(error)), { cause: error });
     }
     fs.closeSync(fd);
 }
@@ -350,7 +392,7 @@ function writeNewFile(source, target) {
  * 1 枚も保存していない間の失敗は例外にする。1 枚以上保存した後の失敗はそこで打ち切り、
  * 保存済みを返して失敗の理由を failure に載せる（有効な画像が 1 枚でもあれば成功扱い）。
  */
-export function copySessionImages(accepted, destination, cwd) {
+export function copySessionImages(accepted, destination, cwd, media = IMAGE_MEDIA) {
     const directory = containWorkspacePath(cwd, destination.directory);
     if (!directory)
         throw new Error(t("imagine.output_escapes", { path: destination.directory }));
@@ -379,9 +421,9 @@ export function copySessionImages(accepted, destination, cwd) {
             if (explicit && pathOccupancy(target) === "present")
                 throw new Error(t("imagine.output_exists", { path: target }));
             const size = fs.statSync(source).size;
-            if (size <= 0 || size > MAX_IMAGE_BYTES)
-                throw new Error(t("imagine.copy_failed", { detail: `${source} (${size} bytes)` }));
-            writeNewFile(source, target);
+            if (size <= 0 || size > media.maxBytes)
+                throw new Error(media.copyFailed(`${source} (${size} bytes)`));
+            writeNewFile(source, target, media);
             saved.push({ source, saved: target });
         }
         catch (error) {
@@ -398,10 +440,17 @@ export function copySessionImages(accepted, destination, cwd) {
  */
 export function imagineBilling(env, allowApiBilling) {
     const values = { model: IMAGINE_API_IMAGE_MODEL, price: IMAGINE_API_IMAGE_PRICE };
+    return mediaBilling(env, allowApiBilling, {
+        required: () => t("imagine.api_billing_required", values),
+        accepted: () => t("imagine.api_billing_notice", values),
+        subscription: () => t("imagine.subscription_pool")
+    });
+}
+export function mediaBilling(env, allowApiBilling, notices) {
     if (env.XAI_API_KEY) {
         return allowApiBilling
-            ? { method: "api-key", allowed: true, notice: t("imagine.api_billing_notice", values) }
-            : { method: "api-key", allowed: false, notice: t("imagine.api_billing_required", values) };
+            ? { method: "api-key", allowed: true, notice: notices.accepted() }
+            : { method: "api-key", allowed: false, notice: notices.required() };
     }
-    return { method: "browser-login", allowed: true, notice: t("imagine.subscription_pool") };
+    return { method: "browser-login", allowed: true, notice: notices.subscription() };
 }

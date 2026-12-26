@@ -30,11 +30,12 @@ Ative a atualização automática em `/plugin` > **Marketplaces** > `kagayoi-gro
 
 ## Comandos
 
-O Claude Code expõe `/grok:review`, `/grok:adversarial-review`, `/grok:audit`, `/grok:imagine`, `/grok:rescue`, `/grok:x` e `/grok:setup`. No Codex, selecione a skill `grok:source-command-<name>` correspondente. Revisão, auditoria e busca no X são somente leitura; rescue pode solicitar edições. Execute `/grok:setup` quando a instalação ou a autenticação falhar.
+O Claude Code expõe `/grok:review`, `/grok:adversarial-review`, `/grok:audit`, `/grok:imagine`, `/grok:video`, `/grok:rescue`, `/grok:x` e `/grok:setup`. No Codex, selecione a skill `grok:source-command-<name>` correspondente. Revisão, auditoria e busca no X são somente leitura; rescue pode solicitar edições. Execute `/grok:setup` quando a instalação ou a autenticação falhar.
 
 - `/grok:review --scope working-tree` revisa as alterações locais no Windows (`auto` e `working-tree` exigem um snapshot seguro completo e falham sem ele). No macOS/Linux, use `--scope branch` ou `--base <ref>` para alterações commitadas; alterações não commitadas ficam fora do diff.
 - `/grok:audit authentication` direciona o foco de uma auditoria de todo o repositório. `/grok:rescue <task>` delega uma tarefa. Revisão, revisão adversarial e auditoria aceitam `--language <BCP 47 tag>`.
 - `/grok:imagine <description>` copia a imagem gerada para `grok-imagine/` no workspace, ou para `--output <path>` dentro dele. Com `grok login`, usa o pool de uso semanal compartilhado da assinatura. Quando `XAI_API_KEY` está definida, o comando para até que `--allow-api-billing` seja informado: as imagens via API são cobradas às tarifas da xAI (a partir de US$ 0,04/imagem para `grok-imagine-image-2.0`).
+- `/grok:video --first-frame <path> <description>` gera um vídeo curto (8 segundos e 720p por padrão) e copia o MP4 para `grok-video/` no workspace, ou para `--output <name>` dentro dele. Ajustes: `--duration <1-15>`, `--resolution <480p|720p>`, `--aspect <1:1|16:9|9:16|4:3|3:4|3:2|2:3>`, `--first-frame`, `--last-frame`; as imagens de quadro são caminhos absolutos dentro do workspace. A cobrança segue `/grok:imagine`, incluindo `--allow-api-billing`. Nunca gera de novo por conta própria; se a configuração Zero Data Retention recusar, altere-a com `/privacy` no grok. É obrigatório pelo menos um de `--first-frame` / `--last-frame`.
 
 Cada invocação executa uma nova sessão do Grok em primeiro plano e retorna o resultado diretamente; continue a conversa no próprio Grok. Revisões automáticas e os antigos comandos status, result, cancel e de retomada de tarefas não são suportados.
 

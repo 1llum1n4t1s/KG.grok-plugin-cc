@@ -13,3 +13,5 @@ Subscription sign-in (`grok login`, no `XAI_API_KEY`) draws image generation fro
 Return completed stdout faithfully, including the billing notice and saved paths, and also return diagnostic lines from stderr. A non-zero exit, including `usage-balance-exhausted` and `image-entitlement-missing`, is a failure: do not claim an image was saved. To continue a conversation, use Grok itself.
 
 Run in the user’s repository, allowing at least 600000 ms. Report failure or timeout without claiming completion.
+
+If the result names an `unsavedPaths` file, or stderr says the image remains in Grok's session directory, copy that file instead of generating again.

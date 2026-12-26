@@ -47,6 +47,7 @@ const PUBLIC_WORKFLOWS = [
     "rescue",
     "review",
     "setup",
+    "video",
     "x"
 ];
 test("the plugin exposes exactly the supported commands", () => {
@@ -67,7 +68,7 @@ test("both hosts launch the companion only with Bun 1.5.0 or later", () => {
             assert.match(codex, /`bun "--config=<plugin-root>\/config\/bunfig\.toml" --no-env-file <plugin-root>\/scripts\/grok-companion\.mjs /);
         assert.doesNotMatch(codex, /\bnode [<"]/);
     }
-    for (const name of ["references/codex-runtime.md", "claude-skills/grok-cli-runtime/SKILL.md", "claude-skills/grok-imagine-runtime/SKILL.md", "codex-skills/grok-imagine-runtime/SKILL.md"]) {
+    for (const name of ["references/codex-runtime.md", "claude-skills/grok-cli-runtime/SKILL.md", "claude-skills/grok-imagine-runtime/SKILL.md", "codex-skills/grok-imagine-runtime/SKILL.md", "claude-skills/grok-video-runtime/SKILL.md", "codex-skills/grok-video-runtime/SKILL.md"]) {
         const runtime = read(name);
         assert.match(runtime, /`bun "--config=(?:\$\{CLAUDE_PLUGIN_ROOT\}|<plugin-root>)\/config\/bunfig\.toml" --no-env-file ["<]/);
         assert.match(runtime, /Bun 1\.5\.0 or later/);
@@ -78,7 +79,7 @@ test("Codex exposes the same workflows as native skills", () => {
     const nativeSkillNames = PUBLIC_WORKFLOWS.map((name) => `source-command-${name}`);
     assert.equal(fs.existsSync(path.join(PLUGIN_ROOT, "skills")), false);
     // grok-imagine-runtime is the only model-invoked Codex skill (see the imagine helper test).
-    assert.deepEqual(listSkills("codex-skills"), ["grok-imagine-runtime", ...nativeSkillNames]);
+    assert.deepEqual(listSkills("codex-skills"), ["grok-imagine-runtime", "grok-video-runtime", ...nativeSkillNames]);
     const runtime = read("references/codex-runtime.md");
     assert.match(runtime, /once in the foreground with a new direct ACP connection/i);
     assert.match(runtime, /Do not detach or poll a separate job/i);
@@ -107,7 +108,7 @@ test("Codex exposes the same workflows as native skills", () => {
     assert.match(audit, /review-only/i);
 });
 test("Claude-only helpers stay outside Codex skill discovery", () => {
-    const helperNames = ["grok-cli-runtime", "grok-imagine-runtime", "grok-prompting"];
+    const helperNames = ["grok-cli-runtime", "grok-imagine-runtime", "grok-prompting", "grok-video-runtime"];
     const claudeManifest = JSON.parse(read(".claude-plugin/plugin.json"));
     assert.equal(claudeManifest.skills, "./claude-skills/");
     assert.deepEqual(listSkills("claude-skills"), helperNames);
@@ -129,7 +130,7 @@ test("Claude-only helpers stay outside Codex skill discovery", () => {
     }
 });
 test("Claude workflows return the foreground output rather than retrieving a job", () => {
-    for (const name of ["review", "adversarial-review", "audit", "rescue", "x", "imagine"]) {
+    for (const name of ["review", "adversarial-review", "audit", "rescue", "x", "imagine", "video"]) {
         const source = read(`commands/${name}.md`);
         assert.match(source, /return completed stdout faithfully/i, `${name} must return its own output`);
         assert.doesNotMatch(source, /grok-companion\.mjs" (?:status|result|cancel)/i);

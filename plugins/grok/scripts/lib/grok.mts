@@ -67,6 +67,7 @@ function looksLikeVerificationCommand(command) {
 }
 import { t } from "./i18n.mjs";
 import { extractGeneratedImagePaths, failedToolText, isImageGenerationTool } from "./imagine.mjs";
+import { isVideoGenerationTool } from "./video.mjs";
 import { shortenText } from "./text.mjs";
 
 
@@ -182,6 +183,30 @@ function createImaginePermissionHandler(onProgress, onDenied = (_reason: string)
     const title = tool?.title ?? t("err.perm_unknown_tool");
     onDenied(`${reason}: ${shortenText(title, 60)}`);
     emitProgress(onProgress, `Denied during imagine (${reason}): ${shortenText(title, 60)}`, "running");
+    return deny(params);
+  };
+}
+
+/**
+ * 動画用の権限応答器。reference_to_video を 1 回だけ許可する。
+ * 失敗後の作り直しや 2 本目は利用枠を使うため拒否する。
+ */
+function createVideoPermissionHandler(onProgress, onDenied = (_reason: string) => {}): NonNullable<AcpClientOptions["permissionHandler"]> {
+  const allow = createReadOnlyPermissionResponder();
+  const deny = createReadOnlyPermissionResponder({ allowKinds: [] });
+  let used = false;
+  return (params) => {
+    const tool = params?.toolCall;
+    const permissionOptions = Array.isArray(params?.options) ? params.options : [];
+    const video = isVideoGenerationTool(tool);
+    if (video && !used && permissionOptions.some((option) => option?.kind === "allow_once")) {
+      used = true;
+      return allow(params);
+    }
+    const reason = !video ? t("err.perm_video_only") : used ? t("err.perm_video_once") : t("err.perm_video_no_option");
+    const title = tool?.title ?? t("err.perm_unknown_tool");
+    onDenied(`${reason}: ${shortenText(title, 60)}`);
+    emitProgress(onProgress, `Denied during video (${reason}): ${shortenText(title, 60)}`, "running");
     return deny(params);
   };
 }
@@ -579,7 +604,7 @@ function prepareRun(cwd, options: GrokOptions, requirePrompt = false) {
 }
 
 /** セッションを開始して準備完了を通知する。外部 MCP は呼ばせない（Grok は既定でグローバル MCP 設定を拾い、余計なトークンを使うため）。 */
-async function openSession(client, cwd, options: GrokOptions, model, label: "review" | "task" | "imagine", effort) {
+async function openSession(client, cwd, options: GrokOptions, model, label: "review" | "task" | "imagine" | "video", effort) {
   emitProgress(options.onProgress, `Starting Grok ${label} session.`, "starting");
   const session = await startSession(client, cwd, { model, defaultModels: DEFAULT_MODEL_CANDIDATES, effort, onProgress: options.onProgress, mcpServers: [] });
   const sessionId = session.sessionId;
@@ -801,6 +826,15 @@ export async function runGrokTurn(cwd, options: GrokOptions = {}) {
  * 保存先への複製は呼び出し側が imagePaths を見て行う。
  */
 export async function runGrokImagine(cwd, options: GrokOptions = {}) {
+  return runGrokMedia(cwd, options, "imagine");
+}
+
+/** 動画生成を 1 ターン実行する。出力は呼び出し側がセッションの videos/ から探す。 */
+export async function runGrokVideo(cwd, options: GrokOptions = {}) {
+  return runGrokMedia(cwd, options, "video");
+}
+
+async function runGrokMedia(cwd, options: GrokOptions, label: "imagine" | "video") {
   const { env, availability, prompt, model, permissionDenials, onDenied } = prepareRun(cwd, options, true);
   const imageToolIds = new Set<string>();
   const imagePaths: string[] = [];
@@ -809,12 +843,13 @@ export async function runGrokImagine(cwd, options: GrokOptions = {}) {
   return withGrok(
     cwd,
     async (client) => {
-      const { session, sessionId } = await openSession(client, cwd, options, model, "imagine", options.effort);
+      const { session, sessionId } = await openSession(client, cwd, options, model, label, options.effort);
       const turnState = await runPrompt(client, sessionId, prompt, {
         onProgress: options.onProgress,
         onUpdate: (update) => {
           const failed = failedToolText(update);
           if (failed) failureTexts.push(failed);
+          if (label !== "imagine") return;
           if (!("toolCallId" in update) || typeof update.toolCallId !== "string") return;
           if (isImageGenerationTool({ title: update.title, rawInput: update.rawInput })) imageToolIds.add(update.toolCallId);
           if (!imageToolIds.has(update.toolCallId)) return;
@@ -832,7 +867,7 @@ export async function runGrokImagine(cwd, options: GrokOptions = {}) {
       };
     },
     { grokBin: availability.bin, env, readOnly: true,
-      permissionHandler: createImaginePermissionHandler(options.onProgress, onDenied), onWriteDenied: onDenied }
+      permissionHandler: (label === "video" ? createVideoPermissionHandler : createImaginePermissionHandler)(options.onProgress, onDenied), onWriteDenied: onDenied }
   );
 }
 

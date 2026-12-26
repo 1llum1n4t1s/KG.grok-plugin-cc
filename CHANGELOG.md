@@ -4,6 +4,9 @@ Git のバージョン記録・コミット差分と既存の変更履歴をも�
 
 ## 未リリース
 
+- `/grok:imagine` のターンが完了せず、画像が生成済みの場合に「画像が無い」と報告していたのを直し、残っている場所を伝えるようにしました（`--json` では `unsavedPaths` にも載せます）。利用枠を使って作り直す必要はありません。
+- `/grok:video`（companion の `video` サブコマンド）を追加しました。Grok Build の `reference_to_video` で短い MP4 を 1 本生成し、`grok-video/` か `--output` へコピーします。`--duration`（1〜15、既定 8）、`--resolution`（480p・720p）、`--aspect`、`--first-frame`、`--last-frame` を指定できます。`--first-frame` か `--last-frame` のどちらかは必須です。失敗しても自動では作り直しません。プライバシー設定（Zero Data Retention）による拒否は `video-zdr-blocked` として報告するので、grok の `/privacy` で変更してください。`/grok:imagine` の挙動は変えていません。
+
 ## [1.2.6] — 2026-12-23
 
 - `/grok:imagine` の引数の案内に `--prompt-file <path>` を載せ、呼び出し側から渡されたときの扱いを明記しました。渡されたファイルを画像の説明としてそのまま使い、削除は渡した側に任せます。

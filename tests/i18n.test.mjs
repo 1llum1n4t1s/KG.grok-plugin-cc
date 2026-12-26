@@ -63,7 +63,7 @@ describe("dictionary files", () => {
 });
 function usedKeys() {
     const sources = fs.readdirSync(scriptsDirectory, { recursive: true }).filter(file => file.endsWith(".mts")).sort().map(file => fs.readFileSync(path.join(scriptsDirectory, file), "utf8")).join("\n");
-    return new Set([...sources.matchAll(/"((?:cli|setup|diag|review|render|imagine|err)\.[a-z_.]+)"/g)].map(match => match[1]));
+    return new Set([...sources.matchAll(/"((?:cli|setup|diag|review|render|imagine|video|err)\.[a-z_.]+)"/g)].map(match => match[1]));
 }
 describe("matchLanguageTag", () => {
     const matched = [
@@ -176,7 +176,7 @@ describe("companion processes", () => {
     it("help follows GROK_PLUGIN_LANGUAGE", () => {
         const japanese = help({ GROK_PLUGIN_LANGUAGE: "ja" });
         assert.equal(japanese.status, 0, japanese.stderr);
-        assert.match(japanese.stdout, /^使い方: grok-companion\.mjs <setup\|review\|adversarial-review\|audit\|task\|imagine>/);
+        assert.match(japanese.stdout, /^使い方: grok-companion\.mjs <setup\|review\|adversarial-review\|audit\|task\|imagine\|video>/);
     });
     const missing = path.join(scriptsDirectory, "no-such-grok-binary");
     const task = (language) => spawnSync(process.execPath, [companion, "task", "inspect"], {
