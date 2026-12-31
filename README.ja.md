@@ -65,6 +65,7 @@ companion のメッセージは `GROK_PLUGIN_LANGUAGE`、`LC_ALL`、`LC_MESSAGES
 - HTTP 402 と `usage balance exhausted`: Grok Build の利用枠（サブスクリプションの画像生成と共有）が不足しています。回復後に再実行してください。
 - 画像ツールに SuperGrok のサブスクリプションが必要と返った場合は、Imagine を含むプランを使うか、`--allow-api-billing` を付けた API キーを使ってください。
 - タイムアウト、権限拒否、不完全なレビュー、agent の終了未確認は実行失敗です。途中の出力を完了したものとして扱わないでください。
+- 参照画像: `--image <path>`（繰り返し可）で、編集元や参考にする PNG・JPEG・WebP を渡します。リポジトリの外のファイルも指定でき、元のファイルは変わりません。1 枚だけの編集では、その画像の縦横比のままになります。
 - 画像モデル: `--image-model <id>`（`GROK_PLUGIN_IMAGE_MODEL`）、編集には `--image-edit-model <id>`（`GROK_PLUGIN_IMAGE_EDIT_MODEL`）を使います。既定は `grok-imagine-image-2.0` です。ただし利用者自身が `GROK_IMAGE_GEN_MODEL_OVERRIDE` / `GROK_IMAGE_EDIT_MODEL_OVERRIDE` を設定している場合は除きます。`auto` を指定すると Grok に選ばせます。`--effort` はチャットの推論深度で、画像の品質ではありません。
 - 読み取り専用のレビューと task では Python・Node.js・Bun・シェルラッパーは拒否されます。証拠の確認には組込みのファイルツールを使ってください。
 

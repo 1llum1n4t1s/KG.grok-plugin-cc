@@ -80,6 +80,11 @@ describe("parseArgs", () => {
         it("a repeated option keeps the last value", () => {
             assert.deepStrictEqual(parseArgs(["--model", "a", "--model", "b"], CONFIG).options, { model: "b" });
         });
+        it("a list option keeps every value in order", () => {
+            assert.deepStrictEqual(parseArgs(["--image", "a.png", "--image=b c.png", "text", "--image", "d.png"], { listOptions: ["image"], stopAtFirstPositional: true }), {
+                options: { image: ["a.png", "b c.png"] }, positionals: ["text", "--image", "d.png"]
+            });
+        });
         it("no value after the option", () => {
             assert.throws(() => parseArgs(["--model"], CONFIG), new Error("Missing value for --model"));
         });

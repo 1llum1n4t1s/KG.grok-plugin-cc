@@ -47,9 +47,10 @@ export const TOOLS = [
             write: { type: "boolean", description: "Let Grok edit files and run commands. Every permission request is then approved, and access is not sandboxed to cwd. Pass true only when the user asked for that change. Default: false (read-only)." }, model: MODEL, effort: EFFORT },
         description: `Delegate a concrete coding task, diagnosis, or investigation to Grok. Read-only unless write is true. A stopped or failed run may leave partial edits, so check the changes. ${USAGE_NOTE}` },
     { name: "imagine", title: "Generate an image with Grok", required: ["cwd", "prompt"], writes: "files",
-        properties: { cwd: CWD, prompt: { type: "string", description: "The image description, passed unchanged. To use a reference image, copy it inside cwd and name its relative path here." },
+        properties: { cwd: CWD, prompt: { type: "string", description: "The image description, passed unchanged." },
+            images: { type: "array", items: { type: "string" }, description: "Paths of PNG, JPEG, or WebP files to use as reference images or as the image to edit. Pass only files the user referred to. The originals are not changed." },
             output: { type: "string", description: "File name or directory inside cwd. Default: grok-imagine/. An existing file is never overwritten, and a file extension must match the generated format (often JPEG)." },
-            aspect: { type: "string", description: "Aspect ratio such as 16:9. Omit it unless a ratio is requested." },
+            aspect: { type: "string", description: "Aspect ratio such as 16:9. Omit it unless a ratio is requested. An edit of a single image keeps that image's ratio." },
             image_model: { type: "string", description: "Image model for generation. Omit it unless one is specified; never invent an ID. auto leaves the choice to Grok." },
             image_edit_model: { type: "string", description: "Image model for edits. Omit it unless one is specified; never reuse the generation ID. auto leaves the choice to Grok." },
             allow_api_billing: BILLING },
@@ -84,6 +85,11 @@ function validateArguments(tool, value) {
         if (property.type === "integer") {
             if (!Number.isSafeInteger(item))
                 throw new Error(`${name} must be an integer.`);
+            continue;
+        }
+        if (property.type === "array") {
+            if (!Array.isArray(item) || !item.every((entry) => typeof entry === "string" && entry.trim() && !entry.includes("\0")))
+                throw new Error(`${name} must be an array of non-empty strings.`);
             continue;
         }
         if (typeof item !== "string")
@@ -130,7 +136,7 @@ export function buildCompanionCall(root, tool, value) {
     if (tool.name === "rescue")
         return { args: ["task", ...flags(["write", "model", "effort"])], cwd: args.cwd, input: args.task };
     if (tool.name === "imagine") {
-        return { args: ["imagine", "--json", ...flags(["output", "aspect", "image_model", "image_edit_model", "allow_api_billing"])], cwd: args.cwd, input: args.prompt };
+        return { args: ["imagine", "--json", ...flags(["output", "aspect", "image_model", "image_edit_model", "allow_api_billing"]), ...(args.images ?? []).flatMap((file) => ["--image", file])], cwd: args.cwd, input: args.prompt };
     }
     if (tool.name === "video") {
         return { args: ["video", "--json", ...flags(["output", "duration", "resolution", "aspect", "first_frame", "last_frame", "allow_api_billing"])], cwd: args.cwd, input: args.prompt };

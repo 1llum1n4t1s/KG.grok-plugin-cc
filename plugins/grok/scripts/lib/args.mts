@@ -6,13 +6,15 @@ import { t } from "./i18n.mjs";
  * コマンド（review / audit / rescue）で使う。これが無いと、利用者が
  * 本文中に書いた `--write` のような語がフラグとして解釈され、
  * 読み取り専用のつもりの実行が書き込み許可へ昇格してしまう。
+ * `listOptions` は繰り返し指定できる値付きオプションで、指定順の配列になる。
  */
-export function parseArgs<V extends string = string, B extends string = string>(argv: string[], config: { valueOptions?: V[]; booleanOptions?: B[]; aliasMap?: Record<string, string>; stopAtFirstPositional?: boolean } = {}) {
+export function parseArgs<V extends string = string, B extends string = string, L extends string = never>(argv: string[], config: { valueOptions?: V[]; booleanOptions?: B[]; listOptions?: L[]; aliasMap?: Record<string, string>; stopAtFirstPositional?: boolean } = {}) {
   const valueOptions = new Set<string>(config.valueOptions ?? []);
+  const listOptions = new Set<string>(config.listOptions ?? []);
   const booleanOptions = new Set<string>(config.booleanOptions ?? []);
   const aliasMap = config.aliasMap ?? {};
   const stopAtFirstPositional = config.stopAtFirstPositional === true;
-  const options: Record<string, string | boolean> = {};
+  const options: Record<string, string | boolean | string[]> = {};
   const positionals = [];
   let passthrough = false;
 
@@ -54,12 +56,12 @@ export function parseArgs<V extends string = string, B extends string = string>(
         continue;
       }
 
-      if (valueOptions.has(key)) {
+      if (valueOptions.has(key) || listOptions.has(key)) {
         const nextValue = inlineValue ?? argv[index + 1];
         if (nextValue === undefined) {
           throw new Error(t("cli.missing_value", { option: `--${rawKey}` }));
         }
-        options[key] = nextValue;
+        options[key] = listOptions.has(key) ? [...(options[key] as string[] | undefined ?? []), nextValue] : nextValue;
         if (inlineValue === undefined) {
           index += 1;
         }
@@ -94,7 +96,7 @@ export function parseArgs<V extends string = string, B extends string = string>(
     pushPositional(token);
   }
 
-  return { options: options as Partial<Record<V, string>> & Partial<Record<B, boolean>>, positionals };
+  return { options: options as Partial<Record<V, string>> & Partial<Record<B, boolean>> & Partial<Record<L, string[]>>, positionals };
 }
 
 export function splitRawArgumentString(raw) {

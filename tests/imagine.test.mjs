@@ -80,6 +80,36 @@ test("imagine rejects repository writes, a bad aspect, and an output path outsid
         removeTempFixture(fake.binDir, { recursive: true, force: true });
     }
 });
+// 失敗条件: 参照画像が Grok に伝わらない、または使えない指定で利用枠を使う。
+test("imagine passes reference images as absolute paths and rejects unusable ones before starting Grok", () => {
+    const home = makeTempDir("grok-imagine-home-");
+    const fake = installFakeGrok({ replies: [{ updates: imageUpdates(sessionImage(home)), text: "saved" }] });
+    const cwd = makeTempDir("grok-imagine-cwd-");
+    const outside = path.join(home, "outside photo.jpg");
+    fs.writeFileSync(outside, jpeg);
+    fs.writeFileSync(path.join(cwd, "in.png"), Buffer.from("89504e470d0a1a0a", "hex"));
+    fs.writeFileSync(path.join(cwd, "fake.png"), "not an image");
+    const env = { ...fake.env, HOME: home, USERPROFILE: home };
+    delete env.XAI_API_KEY;
+    try {
+        for (const [name, message] of [["missing.png", /could not be read: .*missing\.png/], ["fake.png", /must be a PNG, JPEG, or WebP file/], [".", /must be a PNG, JPEG, or WebP file/]]) {
+            const refused = imagine(["imagine", "--image", name, "blue"], env, cwd);
+            assert.equal(refused.status, 1);
+            assert.match(refused.stderr, message);
+        }
+        assert.equal(fake.readState(), null);
+        const result = imagine(["imagine", "--image", "in.png", "--image", outside, "--", "make it blue"], env, cwd);
+        assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+        const [prompt] = fake.readState().prompts;
+        assert.ok(prompt.includes(`- ${JSON.stringify(path.join(cwd, "in.png"))}\n- ${JSON.stringify(outside)}\n`), prompt);
+        assert.match(prompt, /Use `image_edit` \(variant ImageEdit\), not `image_gen`/);
+        assert.deepEqual(fs.readFileSync(outside), jpeg);
+    }
+    finally {
+        for (const directory of [cwd, home, fake.binDir])
+            removeTempFixture(directory, { recursive: true, force: true });
+    }
+});
 // 失敗条件: 保存が必ず失敗する指定なのに Grok を起動して利用枠を使う。
 test("imagine does not start Grok when the output file already exists", () => {
     const fake = installFakeGrok({ replies: [{ text: "should not run" }] });

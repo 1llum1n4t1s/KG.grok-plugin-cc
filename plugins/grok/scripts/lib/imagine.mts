@@ -253,6 +253,38 @@ export function assertImagineAspect(ratio: string) {
   }
 }
 
+/** 参照画像として渡せる形式。拡張子ではなく先頭のバイトで判定する。 */
+function isReferenceImage(file: string): boolean {
+  const header = Buffer.alloc(12);
+  const fd = fs.openSync(file, "r");
+  try { fs.readSync(fd, header, 0, header.length, 0); }
+  finally { fs.closeSync(fd); }
+  const hex = header.toString("hex");
+  return hex.startsWith("89504e470d0a1a0a") || hex.startsWith("ffd8ff")
+    || (header.toString("latin1", 0, 4) === "RIFF" && header.toString("latin1", 8, 12) === "WEBP");
+}
+
+/**
+ * --image の値（cwd 基準）を絶対パスにする。image_edit は絶対パスを直接読むので、ワークスペースの外でもコピーしない。
+ * 読めない・画像でない指定は、利用枠を使う前に止める。
+ */
+export function resolveReferenceImages(cwd: string, values: string[]): string[] {
+  return values.map((value) => {
+    const file = path.resolve(cwd, value);
+    let usable: boolean;
+    try { usable = fs.statSync(file).isFile() && isReferenceImage(file); }
+    catch (error) { throw new Error(t("imagine.reference_unreadable", { path: file, detail: error?.message ?? String(error) }), { cause: error }); }
+    if (!usable) throw new Error(t("imagine.bad_reference", { path: file }));
+    return file;
+  });
+}
+
+/** 参照画像の指示。パスは改行や引用符を含んでも崩れないよう JSON の文字列で書く。 */
+export function referenceInstruction(images: string[]): string {
+  if (!images.length) return "Use `image_gen` (variant ImageGen) for a new image. Use `image_edit` (variant ImageEdit) only when the user supplied an existing image to change.";
+  return `The user supplied these reference images, in order:\n${images.map((file) => `- ${JSON.stringify(file)}`).join("\n")}\n\nUse \`image_edit\` (variant ImageEdit), not \`image_gen\`. Pass every path above in its \`image\` argument, in the same order and exactly as written. They are absolute paths the tool reads itself, so do not open or copy them first.`;
+}
+
 const IMAGE_MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 function checkedImageModel(option: string, value: string): string {

@@ -83,6 +83,9 @@ test("media tools ask for JSON and pass the prompt through standard input", () =
     const prompt = "--allow-api-billing 猫";
     assert.deepEqual(build("imagine", { cwd, prompt, output: "out", aspect: "16:9", image_model: "auto", image_edit_model: "m", allow_api_billing: false }), { args: ["imagine", "--json", "--output", "out", "--aspect", "16:9", "--image-model", "auto", "--image-edit-model", "m"], cwd, input: prompt });
     assert.deepEqual(build("imagine", { cwd, prompt, allow_api_billing: true }).args, ["imagine", "--json", "--allow-api-billing"]);
+    assert.deepEqual(build("imagine", { cwd, prompt, images: ["a b.png", "../c.jpg"] }).args, ["imagine", "--json", "--image", "a b.png", "--image", "../c.jpg"]);
+    for (const images of ["a.png", [""], [1], ["a\0b"]])
+        assert.throws(() => build("imagine", { cwd, prompt, images }), /images must be an array of non-empty strings/);
     assert.deepEqual(build("video", { cwd, prompt, first_frame: "/w/a.jpg", last_frame: "/w/b.jpg", duration: 5, resolution: "720p", aspect: "16:9", output: "a.mp4" }).args, ["video", "--json", "--output", "a.mp4", "--duration", "5", "--resolution", "720p", "--aspect", "16:9", "--first-frame", "/w/a.jpg", "--last-frame", "/w/b.jpg"]);
     assert.throws(() => build("video", { cwd, prompt, duration: "5" }), /duration must be an integer/);
     assert.throws(() => build("imagine", { cwd, prompt, write: true }), /Unknown argument: write/);

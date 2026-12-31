@@ -65,6 +65,7 @@ companion 的訊息依序遵循 `GROK_PLUGIN_LANGUAGE`、`LC_ALL`、`LC_MESSAGES
 - HTTP 402 且顯示 `usage balance exhausted`：Grok Build 的使用額度（與訂閱的影像產生共用）已用盡；請在恢復後重試。
 - 如果影像工具需要 SuperGrok 訂閱，請使用包含 Imagine 的方案，或使用搭配 `--allow-api-billing` 的 API 金鑰。
 - 逾時、權限遭拒、審查不完整或 agent 停止未獲確認，皆屬呼叫失敗；請勿將部分輸出視為完整結果。
+- 參考影像：`--image <path>`（可重複）用於傳入要編輯或參考的 PNG、JPEG 或 WebP 檔案。檔案可以位於儲存庫之外，且不會被修改。僅編輯一張影像時，會保持該影像的長寬比。
 - 影像模型：`--image-model <id>`（`GROK_PLUGIN_IMAGE_MODEL`），編輯時使用 `--image-edit-model <id>`（`GROK_PLUGIN_IMAGE_EDIT_MODEL`）。預設值為 `grok-imagine-image-2.0`，除非您自行設定了 `GROK_IMAGE_GEN_MODEL_OVERRIDE` / `GROK_IMAGE_EDIT_MODEL_OVERRIDE`。傳入 `auto` 可讓 Grok 自行選擇。`--effort` 設定的是聊天推理深度，而非影像品質。
 - 在唯讀審查與任務中，Python、Node.js、Bun 與 shell 包裝器會被拒絕；請使用內建檔案工具檢查證據。
 

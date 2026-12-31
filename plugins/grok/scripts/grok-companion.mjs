@@ -6,7 +6,7 @@ import { buildReviewPrompt, displayTargetLabel, errorDiagnostic, imagineEntitlem
 import { readStdinIfPiped } from "./lib/fs.mjs";
 import { collectReviewContext, resolveReviewTarget } from "./lib/git.mjs";
 import { EFFORT_NOT_APPLIED, getGrokAuthStatus, parseStructuredOutput, readOutputSchema, runGrokImagine, runGrokReview, runGrokTurn, runGrokVideo } from "./lib/grok.mjs";
-import { assertImagineAspect, assertImagineOutputAvailable, copySessionImages, findSessionFiles, IMAGE_MEDIA, imagineBilling, isMissingImageEntitlement, partitionSessionImages, resolveImageModels, resolveImagineOutput, withImageModelEnv } from "./lib/imagine.mjs";
+import { assertImagineAspect, assertImagineOutputAvailable, copySessionImages, findSessionFiles, IMAGE_MEDIA, imagineBilling, isMissingImageEntitlement, partitionSessionImages, referenceInstruction, resolveImageModels, resolveImagineOutput, resolveReferenceImages, withImageModelEnv } from "./lib/imagine.mjs";
 import { assertVideoAspect, assertVideoFrame, isVideoPrivacyRefusal, parseVideoDuration, parseVideoResolution, VIDEO_MEDIA, videoBilling } from "./lib/video.mjs";
 import { t } from "./lib/i18n.mjs";
 import { loadPromptTemplate, interpolateTemplate } from "./lib/prompts.mjs";
@@ -151,7 +151,7 @@ async function main() {
         return;
     }
     if (command === "imagine") {
-        const { options, positionals, help } = parse(argv, ["model", "effort", "cwd", "prompt-file", "output", "aspect", "image-model", "image-edit-model"], ["json", "write", "allow-api-billing", "resume", "resume-last", "fresh", "stop-gate", "background", "wait"]);
+        const { options, positionals, help } = parse(argv, ["model", "effort", "cwd", "prompt-file", "output", "aspect", "image-model", "image-edit-model"], ["json", "write", "allow-api-billing", "resume", "resume-last", "fresh", "stop-gate", "background", "wait"], ["image"]);
         if (help) {
             console.log(usage());
             return;
@@ -166,6 +166,7 @@ async function main() {
         if (options.aspect)
             assertImagineAspect(options.aspect);
         const requestedImageModel = resolveImageModels(options, process.env);
+        const references = resolveReferenceImages(cwd, options.image ?? []);
         const request = await readRunPrompt(options, positionals, cwd);
         const destination = resolveImagineOutput(cwd, options.output);
         const billing = imagineBilling(process.env, Boolean(options["allow-api-billing"]));
@@ -175,7 +176,7 @@ async function main() {
         const aspectInstruction = options.aspect
             ? `Set aspect_ratio to "${options.aspect}" on the image tool.`
             : "Set aspect_ratio only when the user request names one.";
-        const prompt = interpolateTemplate(loadPromptTemplate(root, "imagine"), { USER_REQUEST: request, ASPECT_INSTRUCTION: aspectInstruction });
+        const prompt = interpolateTemplate(loadPromptTemplate(root, "imagine"), { USER_REQUEST: request, ASPECT_INSTRUCTION: aspectInstruction, REFERENCE_INSTRUCTION: referenceInstruction(references) });
         const result = await runGrokImagine(cwd, { prompt, model: model(options.model), effort: options.effort, onProgress: effortNoticeReporter(options.json), env: withImageModelEnv(process.env, requestedImageModel) });
         const entitlementText = [result.error?.message, result.toolFailureText].filter(Boolean).join("\n");
         const entitlement = isMissingImageEntitlement(entitlementText);

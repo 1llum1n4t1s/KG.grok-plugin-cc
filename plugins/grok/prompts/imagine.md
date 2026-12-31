@@ -6,7 +6,9 @@ Generate the image the user asked for with Grok Build's built-in image tool.
 
 {{ASPECT_INSTRUCTION}}
 
-Use `image_gen` (variant ImageGen) for a new image. Use `image_edit` (variant ImageEdit) only when the user supplied an existing image to change. Do not call video tools (`image_to_video`, `video_gen`, `reference_to_video`, or `/imagine-video`).
+{{REFERENCE_INSTRUCTION}}
+
+Do not call video tools (`image_to_video`, `video_gen`, `reference_to_video`, or `/imagine-video`).
 
 The image tool saves the file in Grok's session images directory. Do not copy, move, or rewrite that file. Do not create, edit, delete, or rename anything in the repository, and do not run shell commands. The client copies the session image into the workspace after the tool result reports its path.
 

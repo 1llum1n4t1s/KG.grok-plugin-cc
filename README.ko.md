@@ -65,6 +65,7 @@ companion 메시지는 `GROK_PLUGIN_LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`, 
 - HTTP 402와 `usage balance exhausted`: Grok Build의 사용량 잔액(구독 이미지 생성과 공유)이 소진되었습니다. 복구된 후 다시 시도하십시오.
 - 이미지 도구에 SuperGrok 구독이 필요하다고 나오면 Imagine이 포함된 요금제를 사용하거나 `--allow-api-billing`과 함께 API 키를 사용하십시오.
 - 타임아웃, 권한 거부, 불완전한 리뷰, 확인되지 않은 agent 중지는 실패한 호출입니다. 부분 출력을 완료된 결과로 취급하지 마십시오.
+- 참조 이미지: `--image <path>`(반복 가능)로 편집하거나 참고할 PNG, JPEG 또는 WebP 파일을 전달합니다. 저장소 밖의 파일도 지정할 수 있으며 원본은 변경되지 않습니다. 이미지 한 장만 편집하면 그 이미지의 가로세로 비율이 유지됩니다.
 - 이미지 모델: `--image-model <id>`(`GROK_PLUGIN_IMAGE_MODEL`), 편집에는 `--image-edit-model <id>`(`GROK_PLUGIN_IMAGE_EDIT_MODEL`)를 사용합니다. 기본값은 `grok-imagine-image-2.0`이며, 직접 `GROK_IMAGE_GEN_MODEL_OVERRIDE` / `GROK_IMAGE_EDIT_MODEL_OVERRIDE`를 설정한 경우는 예외입니다. `auto`를 전달하면 Grok이 선택합니다. `--effort`는 채팅 추론 깊이를 설정하며 이미지 품질과는 무관합니다.
 - 읽기 전용 리뷰와 작업에서는 Python, Node.js, Bun, 셸 래퍼가 거부됩니다. 증거를 확인하려면 내장 파일 도구를 사용하십시오.
 

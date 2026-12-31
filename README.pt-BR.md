@@ -65,6 +65,7 @@ As mensagens do companion seguem `GROK_PLUGIN_LANGUAGE`, depois `LC_ALL`, `LC_ME
 - HTTP 402 com `usage balance exhausted`: o saldo de uso do Grok Build (compartilhado com a geração de imagens da assinatura) se esgotou; tente novamente após a recuperação.
 - Se as ferramentas de imagem exigirem uma assinatura SuperGrok, use um plano que inclua o Imagine ou uma chave de API com `--allow-api-billing`.
 - Um timeout, uma negação de permissão, uma revisão incompleta ou uma parada do agente não confirmada são uma invocação com falha; não trate a saída parcial como completa.
+- Imagens de referência: `--image <path>` (repetível) passa um arquivo PNG, JPEG ou WebP para editar ou usar como referência. O arquivo pode estar fora do repositório e não é alterado. A edição de uma única imagem mantém a proporção dela.
 - Modelos de imagem: `--image-model <id>` (`GROK_PLUGIN_IMAGE_MODEL`) e, para edições, `--image-edit-model <id>` (`GROK_PLUGIN_IMAGE_EDIT_MODEL`). O padrão é `grok-imagine-image-2.0`, a menos que você mesmo defina `GROK_IMAGE_GEN_MODEL_OVERRIDE` / `GROK_IMAGE_EDIT_MODEL_OVERRIDE`. Informe `auto` para deixar o Grok escolher. `--effort` define a profundidade de raciocínio do chat, não a qualidade da imagem.
 - Em revisões e tarefas somente leitura, Python, Node.js, Bun e wrappers de shell são negados; use as ferramentas de arquivo integradas para inspecionar as evidências.
 

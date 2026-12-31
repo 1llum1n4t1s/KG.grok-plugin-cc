@@ -205,6 +205,9 @@ test("imagine copies images only and requires an explicit API billing opt-in", (
     assert.match(codex, /do not add `--allow-api-billing`/i);
     assert.match(codex, /image-entitlement-missing/);
     assert.match(codex, /usage-balance-exhausted/);
+    for (const name of ["commands/imagine.md", "claude-skills/grok-imagine-runtime/SKILL.md", "codex-skills/grok-imagine-runtime/SKILL.md", "codex-skills/source-command-imagine/SKILL.md"]) {
+        assert.match(read(name), /reference image[^.]*`--image <path>`/i, name);
+    }
     // The image model options are forwarded only when the user names a model, and the generation ID is never reused for edits.
     assert.match(claude, /argument-hint:.*--image-model <id>.*--image-edit-model <id>/);
     // A caller may pass its own prompt file; the command forwards it and leaves the cleanup to the caller.

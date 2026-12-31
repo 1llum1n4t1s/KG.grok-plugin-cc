@@ -65,6 +65,7 @@ Die Meldungen des Companions folgen `GROK_PLUGIN_LANGUAGE`, dann `LC_ALL`, `LC_M
 - HTTP 402 mit `usage balance exhausted`: Das Nutzungsguthaben von Grok Build (geteilt mit der Bilderzeugung des Abonnements) ist aufgebraucht; versuchen Sie es nach der Wiederherstellung erneut.
 - Wenn die Bildwerkzeuge ein SuperGrok-Abonnement benötigen, verwenden Sie einen Tarif mit Imagine oder einen API-Schlüssel mit `--allow-api-billing`.
 - Ein Timeout, eine Berechtigungsverweigerung, ein unvollständiges Review oder ein unbestätigter Agent-Stopp ist ein fehlgeschlagener Aufruf; behandeln Sie Teilausgaben nicht als vollständig.
+- Referenzbilder: `--image <path>` (wiederholbar) übergibt eine PNG-, JPEG- oder WebP-Datei zum Bearbeiten oder als Referenz. Die Datei darf außerhalb des Repositorys liegen und wird nicht verändert. Beim Bearbeiten eines einzelnen Bildes bleibt dessen Seitenverhältnis erhalten.
 - Bildmodelle: `--image-model <id>` (`GROK_PLUGIN_IMAGE_MODEL`) und für Bearbeitungen `--image-edit-model <id>` (`GROK_PLUGIN_IMAGE_EDIT_MODEL`). Der Standard ist `grok-imagine-image-2.0`, sofern Sie nicht selbst `GROK_IMAGE_GEN_MODEL_OVERRIDE` / `GROK_IMAGE_EDIT_MODEL_OVERRIDE` setzen. Übergeben Sie `auto`, damit Grok wählt. `--effort` legt die Reasoning-Tiefe des Chats fest, nicht die Bildqualität.
 - In schreibgeschützten Reviews und Aufgaben werden Python, Node.js, Bun und Shell-Wrapper abgelehnt; verwenden Sie die integrierten Dateiwerkzeuge, um Belege zu prüfen.
 

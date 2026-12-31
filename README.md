@@ -65,6 +65,7 @@ Companion messages follow `GROK_PLUGIN_LANGUAGE`, then `LC_ALL`, `LC_MESSAGES`, 
 - HTTP 402 with `usage balance exhausted`: Grok Build's usage balance (shared with subscription image generation) is exhausted; retry after it recovers.
 - If image tools need a SuperGrok subscription, use a plan that includes Imagine, or an API key with `--allow-api-billing`.
 - A timeout, permission denial, incomplete review, or unconfirmed agent stop is a failed invocation; do not treat partial output as complete.
+- Reference images: `--image <path>` (repeatable) passes a PNG, JPEG, or WebP file to edit or use as a reference. The file can be outside the repository and is not changed. An edit of a single image keeps that image's aspect ratio.
 - Image models: `--image-model <id>` (`GROK_PLUGIN_IMAGE_MODEL`) and, for edits, `--image-edit-model <id>` (`GROK_PLUGIN_IMAGE_EDIT_MODEL`). The default is `grok-imagine-image-2.0` unless you set `GROK_IMAGE_GEN_MODEL_OVERRIDE` / `GROK_IMAGE_EDIT_MODEL_OVERRIDE` yourself. Pass `auto` to let Grok choose. `--effort` sets chat reasoning depth, not image quality.
 - In read-only reviews and tasks, Python, Node.js, Bun, and shell wrappers are denied; use built-in file tools to inspect evidence.
 

@@ -14,15 +14,15 @@ export const SHORT_ALIASES = { C: "cwd", m: "model" };
 
 export function resolveModel(value) { return MODEL_ALIASES[value] ?? value; }
 
-export function parseCompanionArgs<V extends string, B extends string>(argv: string[], values: V[], booleans: B[]) {
+export function parseCompanionArgs<V extends string, B extends string, L extends string = never>(argv: string[], values: V[], booleans: B[], lists: L[] = []) {
   // 旧ホストは `--language ja --wait "focus"` のような生の引数列を 1 引数で渡すため、
   // 先頭語がこのコマンドの既知オプションである単一引数だけ互換分割する。
   // 通常の依頼文・focus（`- [ ] 箇条書き` など `-` で始まる文も含む）を 1 引数で受けた場合は
   // 第二のシェル解析をせず、引用符・連続空白・改行を原文のまま保持する（codex-runtime 契約）。
-  const known = new Set<string>([...values, ...booleans].map(name => `--${name}`).concat(Object.keys(SHORT_ALIASES).map(name => `-${name}`)));
+  const known = new Set<string>([...values, ...booleans, ...lists].map(name => `--${name}`).concat(Object.keys(SHORT_ALIASES).map(name => `-${name}`)));
   const firstWord = argv.length === 1 ? (argv[0].trimStart().split(/\s/, 1)[0] ?? "").replace(/=.*$/s, "") : "";
   const args = argv.length === 1 && known.has(firstWord) ? splitRawArgumentString(argv[0]) : argv;
-  const parsed = parseArgs(args, { valueOptions: values, booleanOptions: booleans, aliasMap: SHORT_ALIASES, stopAtFirstPositional: true });
+  const parsed = parseArgs(args, { valueOptions: values, booleanOptions: booleans, listOptions: lists, aliasMap: SHORT_ALIASES, stopAtFirstPositional: true });
   // オプション以外が `--help` / `-h` だけのときに限りヘルプの要求とみなす。
   // 後ろに本文が続くとき（`--help の説明を直して` など）と `--` の後ろは本文のまま扱う。
   const help = parsed.positionals.length === 1 && ["--help", "-h"].includes(parsed.positionals[0]) && args.at(-2) !== "--";
