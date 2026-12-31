@@ -41,6 +41,21 @@ Claude Code では `/grok:review`、`/grok:adversarial-review`、`/grok:audit`�
 
 companion は読み取り専用の権限を許可リストで判定し、ACP のファイル要求のパスを検査します。明示的に編集を依頼したタスクはワークスペースを変更できます。OS サンドボックスではなく、symlink 経由を含む完全なアクセス隔離は保証しません。結果と変更を確認してから利用してください。
 
+## MCP サーバー
+
+プラグインを読み込めない MCP クライアントや、Toolport などのゲートウェイからは、同梱の stdio サーバーを使えます。`git clone https://github.com/1llum1n4t1s/KG.grok-plugin-cc` で取得し、`<plugin-root>` をその中の `plugins/grok` の絶対パスに置き換えてください。更新は `git pull` で行います。ホストのプラグインキャッシュは版ごとにパスが変わるので、指定しないでください。
+
+```json
+{
+  "command": "bun",
+  "args": ["--config=<plugin-root>/config/bunfig.toml", "--no-env-file", "<plugin-root>/scripts/grok-mcp.mjs"]
+}
+```
+
+使えるツールは `review`・`adversarial_review`・`audit`・`x_search`・`setup` で、すべて読み取り専用です。`cwd` には絶対パスを渡します。Claude Code と Codex では、プラグインだけで足ります。
+
+クライアントのリクエストのタイムアウトは 600 秒以上にしてください。サーバーは 590 秒で実行を止めます。変えるときは `GROK_MCP_TIMEOUT_SECONDS` に、クライアントの上限より短い秒数を指定します。
+
 ## 表示言語
 
 companion のメッセージは `GROK_PLUGIN_LANGUAGE`、`LC_ALL`、`LC_MESSAGES`、`LANG`、システムの言語、英語の順に判定した言語で表示します（`ja`、`en`、`zh-CN`、`zh-TW`、`ko`、`es`、`fr`、`de`、`pt-BR`）。`--language` は別の設定で、Grok のレビュー本文の言語を決めます。

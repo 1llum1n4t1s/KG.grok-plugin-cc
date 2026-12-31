@@ -41,6 +41,21 @@ Chaque invocation lance une nouvelle session Grok au premier plan et renvoie dir
 
 Le companion applique une liste d'autorisations en lecture seule et vérifie les chemins des requêtes de fichiers ACP ; les tâches d'écriture demandées explicitement peuvent modifier l'espace de travail. Ce n'est pas un bac à sable du système d'exploitation et il ne garantit pas une isolation complète des accès, y compris via des liens symboliques. Examinez la sortie et les modifications de Grok avant de vous y fier.
 
+## Serveur MCP
+
+Les clients MCP qui ne peuvent pas charger de plugins et les passerelles comme Toolport peuvent utiliser le serveur stdio fourni. Clonez-le avec `git clone https://github.com/1llum1n4t1s/KG.grok-plugin-cc` et remplacez `<plugin-root>` par le chemin absolu de `plugins/grok` dans le clone ; mettez à jour avec `git pull`. N'utilisez pas le cache de plugins de l'hôte, dont le chemin change à chaque version.
+
+```json
+{
+  "command": "bun",
+  "args": ["--config=<plugin-root>/config/bunfig.toml", "--no-env-file", "<plugin-root>/scripts/grok-mcp.mjs"]
+}
+```
+
+Il fournit `review`, `adversarial_review`, `audit`, `x_search` et `setup` ; tous sont en lecture seule et `cwd` doit être un chemin absolu. Dans Claude Code et Codex, le plugin suffit.
+
+Réglez le délai d'expiration des requêtes du client sur au moins 600 secondes. Le serveur arrête l'exécution après 590 secondes ; modifiez cette durée avec `GROK_MCP_TIMEOUT_SECONDS`, en restant sous la limite du client.
+
 ## Langue d'affichage
 
 Les messages du companion suivent `GROK_PLUGIN_LANGUAGE`, puis `LC_ALL`, `LC_MESSAGES`, `LANG`, la langue du système, puis l'anglais (`ja`, `en`, `zh-CN`, `zh-TW`, `ko`, `es`, `fr`, `de`, `pt-BR`). `--language` est distinct : il définit la langue du texte de revue de Grok.

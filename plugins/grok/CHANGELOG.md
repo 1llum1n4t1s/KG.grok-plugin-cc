@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added a bundled MCP stdio server (`scripts/grok-mcp.mjs`) for MCP clients that cannot load plugins and for gateways such as Toolport. It provides the read-only tools `review`, `adversarial_review`, `audit`, `x_search`, and `setup`. The Claude Code and Codex entry points are unchanged.
+
 ## 1.2.7
 
 - Fixed: when an `/grok:imagine` turn did not finish but the image had already been generated, it reported that no image was returned. It now says where the image remains (also listed in `unsavedPaths` with `--json`), so you do not have to spend quota generating it again.

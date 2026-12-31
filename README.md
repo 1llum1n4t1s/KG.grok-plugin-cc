@@ -41,6 +41,21 @@ Each invocation runs a new Grok session in the foreground and returns its result
 
 The companion applies a read-only permission allowlist and checks ACP file-request paths; explicitly requested write tasks can modify the workspace. It is not an OS sandbox and does not guarantee complete access isolation, including through symlinks. Review Grok's output and changes before relying on them.
 
+## MCP server
+
+MCP clients that cannot load plugins, and gateways such as Toolport, can use the bundled stdio server. Clone it with `git clone https://github.com/1llum1n4t1s/KG.grok-plugin-cc` and replace `<plugin-root>` with the absolute path of `plugins/grok` in the clone; update with `git pull`. Do not point at a host's plugin cache, whose path changes with each version.
+
+```json
+{
+  "command": "bun",
+  "args": ["--config=<plugin-root>/config/bunfig.toml", "--no-env-file", "<plugin-root>/scripts/grok-mcp.mjs"]
+}
+```
+
+It provides `review`, `adversarial_review`, `audit`, `x_search`, and `setup`; all are read-only, and `cwd` must be an absolute path. In Claude Code and Codex, the plugin itself is enough.
+
+Set the client's request timeout to at least 600 seconds. The server stops a run after 590 seconds; change that with `GROK_MCP_TIMEOUT_SECONDS`, keeping it below the client's limit.
+
 ## Display language
 
 Companion messages follow `GROK_PLUGIN_LANGUAGE`, then `LC_ALL`, `LC_MESSAGES`, `LANG`, the system language, then English (`ja`, `en`, `zh-CN`, `zh-TW`, `ko`, `es`, `fr`, `de`, `pt-BR`). `--language` is separate: it sets the language of Grok's review text.

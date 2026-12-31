@@ -41,6 +41,21 @@ Claude Code 提供 `/grok:review`、`/grok:adversarial-review`、`/grok:audit`�
 
 companion 应用只读权限允许列表，并检查 ACP 文件请求的路径；明确请求的写入任务可以修改工作区。它不是操作系统沙箱，也不保证完全的访问隔离，包括通过符号链接的访问。请在依赖 Grok 的输出和更改之前先进行检查。
 
+## MCP 服务器
+
+无法加载插件的 MCP 客户端以及 Toolport 等网关，可以使用随附的 stdio 服务器。请用 `git clone https://github.com/1llum1n4t1s/KG.grok-plugin-cc` 获取，并将 `<plugin-root>` 替换为其中 `plugins/grok` 的绝对路径；用 `git pull` 更新。不要指向宿主的插件缓存，其路径会随版本变化。
+
+```json
+{
+  "command": "bun",
+  "args": ["--config=<plugin-root>/config/bunfig.toml", "--no-env-file", "<plugin-root>/scripts/grok-mcp.mjs"]
+}
+```
+
+提供 `review`、`adversarial_review`、`audit`、`x_search` 和 `setup`，全部为只读；`cwd` 必须是绝对路径。在 Claude Code 和 Codex 中，使用插件本身即可。
+
+请将客户端的请求超时设为至少 600 秒。服务器会在 590 秒后停止运行；可用 `GROK_MCP_TIMEOUT_SECONDS` 更改，并使其小于客户端的上限。
+
 ## 显示语言
 
 companion 的消息依次遵循 `GROK_PLUGIN_LANGUAGE`、`LC_ALL`、`LC_MESSAGES`、`LANG`、系统语言，最后是英语（`ja`、`en`、`zh-CN`、`zh-TW`、`ko`、`es`、`fr`、`de`、`pt-BR`）。`--language` 是独立的设置：它设定 Grok 审查文本的语言。

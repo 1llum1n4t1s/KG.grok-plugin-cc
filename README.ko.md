@@ -41,6 +41,21 @@ Claude Code는 `/grok:review`, `/grok:adversarial-review`, `/grok:audit`, `/grok
 
 companion은 읽기 전용 권한 허용 목록을 적용하고 ACP 파일 요청 경로를 검사합니다. 명시적으로 요청한 쓰기 작업은 워크스페이스를 수정할 수 있습니다. OS 샌드박스가 아니며, 심볼릭 링크를 통한 접근을 포함해 완전한 접근 격리를 보장하지 않습니다. Grok의 출력과 변경 사항을 검토한 후에 사용하십시오.
 
+## MCP 서버
+
+플러그인을 불러올 수 없는 MCP 클라이언트나 Toolport 같은 게이트웨이에서는 함께 제공되는 stdio 서버를 사용할 수 있습니다. `git clone https://github.com/1llum1n4t1s/KG.grok-plugin-cc`로 받은 뒤 `<plugin-root>`를 그 안의 `plugins/grok` 절대 경로로 바꾸고, 업데이트는 `git pull`로 하세요. 호스트의 플러그인 캐시는 버전마다 경로가 바뀌므로 지정하지 마세요.
+
+```json
+{
+  "command": "bun",
+  "args": ["--config=<plugin-root>/config/bunfig.toml", "--no-env-file", "<plugin-root>/scripts/grok-mcp.mjs"]
+}
+```
+
+`review`, `adversarial_review`, `audit`, `x_search`, `setup`을 제공하며 모두 읽기 전용입니다. `cwd`는 절대 경로여야 합니다. Claude Code와 Codex에서는 플러그인만으로 충분합니다.
+
+클라이언트의 요청 제한 시간을 600초 이상으로 설정하세요. 서버는 590초 후 실행을 중지합니다. `GROK_MCP_TIMEOUT_SECONDS`로 변경할 수 있으며 클라이언트의 제한보다 짧게 지정하세요.
+
 ## 표시 언어
 
 companion 메시지는 `GROK_PLUGIN_LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`, 시스템 언어, 영어 순으로 언어를 결정합니다(`ja`, `en`, `zh-CN`, `zh-TW`, `ko`, `es`, `fr`, `de`, `pt-BR`). `--language`는 별개의 설정으로, Grok 리뷰 텍스트의 언어를 지정합니다.

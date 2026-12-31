@@ -14,6 +14,8 @@ Claude 専用 helper（`commands/`・`agents/`・`claude-skills/`）と Codex �
 
 各 review、adversarial-review、audit、task、imagine、video は一度だけ前景で新しい Grok ACP セッションを開始し、結果をその実行から直接返す。独自 broker、ジョブ台帳、移行、自動 hook は通常経路に含めず、会話再開は Grok 本体が担う。
 
+MCP の入口（`grok-mcp.mjs`）は読み取り専用の機能だけを公開し、呼び出しごとに companion を子プロセスとして 1 回実行する。
+
 詳細: [プロセス所有・ACP 接続・レビュー送信](docs/design/execution-flow.md)
 
 ## 重要な不変条件

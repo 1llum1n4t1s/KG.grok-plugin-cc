@@ -3,7 +3,7 @@
 ## 正本と構造
 
 - 利用者向け手順は [README.md](README.md)、構造と不変条件は [DESIGN.md](DESIGN.md) を参照する。DESIGN.md は設計資料として扱う。
-- 配布実装は `plugins/grok/`。Claude Code の入口は `commands/` と `agents/`、Claude 専用 helper は `claude-skills/`、Codex の入口は `codex-skills/`、共通実装は `scripts/` に置く。
+- 配布実装は `plugins/grok/`。Claude Code の入口は `commands/` と `agents/`、Claude 専用 helper は `claude-skills/`、Codex の入口は `codex-skills/`、共通実装は `scripts/` に置く。MCP の入口は `scripts/grok-mcp.mts`。
 
 ## 共通の検証
 
