@@ -10,6 +10,7 @@
 - 実装変更後は `bun run build`、`bun run check-generated`、`bun run test` を実行する。manifest の整合性は `bun run check-version` で確認する。
 - TypeScript の正本は `.mts`。`.mjs` は生成物で直接編集しない。
 - テストは fake Grok と、リポジトリ外の一時ディレクトリを使い、実アカウントへの実行と分離する。
+- companion を手元で動かして確かめるときは、利用枠を使わないよう `bun .claude/skills/run-kg-grok-plugin-cc/driver.mjs`（`smoke OK` で成功。任意の引数は `run <args>`）を使う。fake Grok と使い捨ての git リポジトリで動き、全件テストの代わりにはならない。
 - 公開 CLI は前景・新規セッションの直接接続を維持し、通常経路へ旧 broker、状態の読込み・移行、自動 hook を接続しない。
 
 ## 変更前に読む文書
