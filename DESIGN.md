@@ -22,7 +22,7 @@ MCP の入口（`grok-mcp.mjs`）は companion の各機能をツールとして
 
 - 権限: レビュー・監査・読み取り専用タスクは許可リストで判定し、書込みは編集依頼の task の `--write` だけ。完全なアクセス隔離は保証しない。正常終了には `end_turn`、権限拒否なし、agent の終了確認が要り、不完全な結果を承認扱いしない。表示言語は環境変数・OS の順に判定する。詳細: [権限・終了判定・表示言語](docs/design/safety-invariants.md)
 - モデル: 明示指定を既定候補で置き換えない。402 の利用枠不足と画像権限不足は限定条件でだけ分類する。詳細: [モデル選択とエラー分類](docs/design/model-selection.md)
-- imagine: `XAI_API_KEY` があるときは `--allow-api-billing` が無ければ起動しない。画像モデルは文字種だけ検証して渡す。詳細: [課金とモデル指定](docs/design/imagine-contract.md)
+- imagine: `XAI_API_KEY` があるときは `--allow-api-billing` が無ければ起動しない。画像モデルは文字種だけ検証して渡す。参照画像は形式を確かめ、複製せずパスで渡す。詳細: [課金・モデル指定・参照画像](docs/design/imagine-contract.md)
 - video: 課金の境界は imagine と同じ。1 回の実行で `reference_to_video` の許可は 1 回、保存は 1 本だけで、自動では作り直さない。詳細: [動画生成](docs/design/video-contract.md)
 
 利用方法は [README.md](README.md)、Codex 入口の実行契約は [codex-runtime.md](plugins/grok/references/codex-runtime.md)、変更時の検証手順は [AGENTS.md](AGENTS.md) を参照する。
