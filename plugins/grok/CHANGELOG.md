@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.2.8
+
 - Added a bundled MCP stdio server (`scripts/grok-mcp.mjs`) for MCP clients that cannot load plugins and for gateways such as Toolport. It provides `review`, `adversarial_review`, `audit`, `x_search`, `rescue`, `imagine`, `video`, and `setup`; `rescue` edits files only with `write: true`. The Claude Code and Codex entry points are unchanged.
 - `/grok:imagine` and the companion `imagine` command take reference images with `--image <path>`, which can be repeated (`images` in the MCP tool). You no longer need to copy the file into the workspace and name it in the description.
 - When an MCP server run times out, the result now includes what was received so far and where any generated image or video remains.
