@@ -4,6 +4,8 @@ Git のバージョン記録・コミット差分と既存の変更履歴をも�
 
 ## 未リリース
 
+- プラグインを読み込めない MCP クライアントや Toolport などのゲートウェイから使える、同梱の MCP stdio サーバー（`plugins/grok/scripts/grok-mcp.mjs`）を追加しました。読み取り専用の `review`、`adversarial_review`、`audit`、`x_search`、`setup` を公開します。1 回の実行は 590 秒で打ち切り、`GROK_MCP_TIMEOUT_SECONDS` で変更できます。Claude Code と Codex の入口は変えていません。
+
 ## [1.2.7] — 2026-12-27
 
 - `/grok:imagine` のターンが完了せず、画像が生成済みの場合に「画像が無い」と報告していたのを直し、残っている場所を伝えるようにしました（`--json` では `unsavedPaths` にも載せます）。利用枠を使って作り直す必要はありません。

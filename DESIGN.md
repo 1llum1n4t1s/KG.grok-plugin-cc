@@ -2,7 +2,7 @@
 
 ## 目的と構造
 
-Claude Code と Codex から既存の Grok Build CLI を呼び出す薄い橋渡し。認証・モデル・外部サービス・会話の継続は Grok Build が担う。
+Claude Code・Codex と、MCP クライアント（読み取り専用の機能のみ）から既存の Grok Build CLI を呼び出す薄い橋渡し。認証・モデル・外部サービス・会話の継続は Grok Build が担う。
 
 ## 主要コンポーネント
 

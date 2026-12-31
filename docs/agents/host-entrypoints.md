@@ -1,6 +1,7 @@
 # コマンドとホスト入口
 
 - コマンドの挙動を変えるときは両ホストの入口、共通ランタイム、関連テストを照合する。CLI の引数や起動手順は、`plugins/grok/scripts/grok-companion.mts` のオプション一覧、`lib/args.mts` と `lib/companion-logic.mts` の解析、`scripts/locales/*.json` の `cli.usage`（ヘルプ）とも照合し、`tests/commands.test.mjs` と `tests/runtime.test.mjs` の関連ケースを確認する。Codex の実行契約（前景実行、プロンプトファイル、起動失敗時の復旧）は [codex-runtime.md](../../plugins/grok/references/codex-runtime.md) を参照する。
+- companion のサブコマンドや引数、X 検索の依頼文を変えるときは、MCP の入口も照合する。MCP サーバー（`scripts/lib/mcp-server.mts`）は companion の引数を自分で組み立て、X 検索の指示を `prompts/x-search.md` に別に持つためである。`tests/mcp-server.test.mts` で確認する。
 - marketplace は `.claude-plugin/marketplace.json` と `.agents/plugins/marketplace.json`、配布 manifest は `plugins/grok/.claude-plugin/plugin.json` と `plugins/grok/.codex-plugin/plugin.json` を照合する。
 - skill の追加・移動時は、両 manifest の `skills` と `tests/commands.test.mjs` を照合し、Claude 専用 helper を Codex の公開 skill ディレクトリへ混在させない。構成は [DESIGN.md](../../DESIGN.md#主要コンポーネント) を参照する。
 - ホスト連携を変えるときは `tests/commands.test.mjs` の関連ケースと `hooks/hooks.json` の空の登録を照合する。テストの fake Grok と一時ディレクトリを使って、実アカウントへの実行と分離する。一時領域は `tests/helpers.mjs` と同様にリポジトリ外へ置き、Git 基点の検出がテスト対象へ干渉しないようにする。
