@@ -35,6 +35,8 @@ export function setupGuidance(status, platform = process.platform) {
     }
     if (status.reason === "not-authenticated")
         return t("setup.authenticate");
+    if (status.reason === "sign-in-rejected")
+        return t("diag.auth_rejected");
     return null;
 }
 // setup の出力（--json は整形済みレポート、通常は 1 行目の結果と補足行）と、失敗扱いにするかを決める。
@@ -51,9 +53,11 @@ export function errorDiagnostic(error) {
     if (!error)
         return null;
     const data = error.data?.data ?? null;
+    const signInRejected = error.classification === "sign-in-rejected";
     const usageExhausted = data?.http_status === 402 && typeof data.message === "string" && /usage balance exhausted/i.test(data.message);
     return { message: error.message, rpcCode: error.rpcCode ?? null, data,
-        ...(usageExhausted ? { classification: "usage-balance-exhausted", guidance: t("diag.usage_exhausted") } : {}) };
+        ...(usageExhausted ? { classification: "usage-balance-exhausted", guidance: t("diag.usage_exhausted") } : {}),
+        ...(signInRejected ? { classification: "sign-in-rejected", guidance: t("diag.auth_rejected") } : {}) };
 }
 // imagine 診断の第 1 段。RPC 分類が無く、画像権限が欠けているときだけ image-entitlement-missing にする。
 export function imagineEntitlementDiagnostic(result, diagnostic, entitlement) {

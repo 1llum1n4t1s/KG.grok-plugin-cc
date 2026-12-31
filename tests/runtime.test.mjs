@@ -474,6 +474,42 @@ ${result.stderr}`);
     assert.equal(plain.status, 1, plain.stderr);
     assert.match(plain.stdout, /grok login/);
 });
+test("setup reports an expired sign-in even though the session opens", () => {
+    const { repo, env } = setupWorkspace({ signInExpired: true });
+    // 偽の API キーを外し、grok login のサインインとして動かす。
+    delete env.XAI_API_KEY;
+    const result = companion(["setup", "--json"], { repo, env });
+    assert.equal(result.status, 1, result.stderr);
+    const payload = JSON.parse(result.stdout);
+    assert.equal(payload.authenticated, false);
+    assert.equal(payload.reason, "sign-in-rejected");
+    assert.match(payload.guidance, /grok login/);
+    const plain = companion(["setup"], { repo, env });
+    assert.equal(plain.status, 1, plain.stderr);
+    assert.match(plain.stdout, /HTTP 401[\s\S]*grok login/);
+});
+const authRetry = (attempt) => ({ sessionUpdate: "retry_state", type: "retrying", attempt, max_retries: 50,
+    reason: "Re-authenticating after 401 (request carried no credential); retrying request", error_type: null });
+for (const command of [["task", "--json", "inspect"], ["audit", "--json"], ["imagine", "--json", "a red cube"]]) {
+    test(`${command[0]} stops with a sign-in message when Grok keeps retrying after 401`, () => {
+        const { repo, env } = setupWorkspace({ replies: [{ xaiUpdates: [1, 2, 3, 4].map(authRetry), hold: true }] });
+        // 偽の API キーを外し、grok login のサインインとして動かす。
+        delete env.XAI_API_KEY;
+        const result = companion(command, { repo, env });
+        assert.equal(result.status, 1, result.stderr);
+        const payload = JSON.parse(result.stdout);
+        assert.equal(payload.error.classification, "sign-in-rejected");
+        assert.match(payload.error.guidance, /grok login/);
+        assert.doesNotMatch(result.stderr, /stop could not be confirmed/);
+    });
+}
+test("a run continues when the sign-in recovers or the retries have another cause", () => {
+    const { repo, env } = setupWorkspace({ replies: [{ text: "done", xaiUpdates: [authRetry(1), authRetry(3),
+                    { ...authRetry(9), reason: "API error (status 503 Service Unavailable): unavailable" }] }] });
+    const result = companion(["task", "inspect"], { repo, env });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /done/);
+});
 test("review renders structured findings and asks for the reasoning model", () => {
     const { fake, repo, env } = setupWorkspace({
         availableModels: ["grok-fake-nonreasoning", "grok-4.7"],

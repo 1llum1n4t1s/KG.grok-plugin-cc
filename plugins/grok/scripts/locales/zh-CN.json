@@ -14,6 +14,7 @@
   "setup.failed": "Grok 设置检查失败：{detail}。",
   "diag.rpc_error": "Grok session/prompt RPC 错误码：{code}",
   "diag.usage_exhausted": "Grok 的用量额度已用尽（HTTP 402）。请在额度恢复后重试。",
+  "diag.auth_rejected": "请用 `grok login` 重新登录；如果使用 XAI_API_KEY，请检查该密钥。重新登录后仍然出现时，可能是 xAI 的临时故障，请稍后重试。",
   "diag.stop_unconfirmed": "无法确认 Grok agent 已停止。",
   "diag.turn_incomplete": "Grok 回合未完成（状态：{status}，停止原因：{stopReason}）。",
   "diag.empty_answer": "Grok 结束时没有给出回答。使用 --write 所做的编辑仍然保留，请在重新运行前检查。",
@@ -155,6 +156,7 @@
 
   "err.acp_client_closed": "grok agent 的 stdio 客户端已关闭。",
   "err.run_stopped": "在 Grok 完成之前已停止运行。",
+  "err.auth_rejected": "Grok 的登录被拒绝（HTTP 401）",
 
   "err.acp_rpc_failed": "grok {method} 失败。",
 

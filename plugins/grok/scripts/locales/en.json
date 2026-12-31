@@ -14,6 +14,7 @@
   "setup.failed": "Grok setup check failed: {detail}.",
   "diag.rpc_error": "Grok session/prompt RPC error code: {code}",
   "diag.usage_exhausted": "Grok's usage balance is exhausted (HTTP 402). Retry after the balance recovers.",
+  "diag.auth_rejected": "Sign in again with `grok login`, or check XAI_API_KEY if you use one. If it continues after you sign in, xAI may have a temporary outage; try again later.",
   "diag.stop_unconfirmed": "Grok agent stop could not be confirmed.",
   "diag.turn_incomplete": "Grok turn did not complete (status: {status}, stop reason: {stopReason}).",
   "diag.empty_answer": "Grok finished without an answer. Edits it made with --write remain, so check them before running again.",
@@ -155,6 +156,7 @@
 
   "err.acp_client_closed": "grok agent stdio client is closed.",
   "err.run_stopped": "The run was stopped before Grok finished.",
+  "err.auth_rejected": "Grok's sign-in was rejected (HTTP 401)",
 
   "err.acp_rpc_failed": "grok {method} failed.",
 

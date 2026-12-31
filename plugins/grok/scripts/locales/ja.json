@@ -14,6 +14,7 @@
   "setup.failed": "Grok のセットアップ確認に失敗しました: {detail}。",
   "diag.rpc_error": "Grok session/prompt の RPC エラーコード: {code}",
   "diag.usage_exhausted": "Grok の利用枠が不足しています（HTTP 402）。利用枠の回復後に再実行してください。",
+  "diag.auth_rejected": "`grok login` でサインインし直してください。XAI_API_KEY を使っている場合はキーを確認してください。それでも続くときは xAI 側の一時的な障害の可能性があるため、時間をおいて再実行してください。",
   "diag.stop_unconfirmed": "Grok agent の停止を確認できませんでした。",
   "diag.turn_incomplete": "Grok のターンが完了しませんでした（状態: {status}、停止理由: {stopReason}）。",
   "diag.empty_answer": "Grok は回答を返さずに終了しました。--write で行った編集は残っているので、再実行の前に確認してください。",
@@ -155,6 +156,7 @@
 
   "err.acp_client_closed": "grok agent の stdio クライアントは閉じられています。",
   "err.run_stopped": "Grok の完了前に実行を停止しました。",
+  "err.auth_rejected": "Grok のサインインが受け付けられませんでした（HTTP 401）",
 
   "err.acp_rpc_failed": "grok {method} が失敗しました。",
 

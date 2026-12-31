@@ -14,6 +14,7 @@
   "setup.failed": "Grok 설정 확인에 실패했습니다: {detail}.",
   "diag.rpc_error": "Grok session/prompt RPC 오류 코드: {code}",
   "diag.usage_exhausted": "Grok 사용량 한도가 소진되었습니다(HTTP 402). 한도가 회복된 후 다시 시도하세요.",
+  "diag.auth_rejected": "`grok login`으로 다시 로그인하세요. XAI_API_KEY를 사용한다면 키를 확인하세요. 다시 로그인해도 계속되면 xAI의 일시적인 장애일 수 있으니 나중에 다시 시도하세요.",
   "diag.stop_unconfirmed": "Grok agent의 중지를 확인하지 못했습니다.",
   "diag.turn_incomplete": "Grok 턴이 완료되지 않았습니다(상태: {status}, 중지 이유: {stopReason}).",
   "diag.empty_answer": "Grok이 답변 없이 종료되었습니다. --write로 수행한 편집은 남아 있으므로 다시 실행하기 전에 확인하세요.",
@@ -155,6 +156,7 @@
 
   "err.acp_client_closed": "grok agent stdio 클라이언트가 닫혀 있습니다.",
   "err.run_stopped": "Grok이 완료되기 전에 실행이 중지되었습니다.",
+  "err.auth_rejected": "Grok 로그인이 거부되었습니다(HTTP 401)",
 
   "err.acp_rpc_failed": "grok {method}이(가) 실패했습니다.",
 

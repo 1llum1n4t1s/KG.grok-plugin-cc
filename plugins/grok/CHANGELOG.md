@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 1.2.9
+
+- `setup` no longer reports "authenticated" when the Grok sign-in has expired.
+- When Grok's sign-in is rejected, runs now stop in about 30 seconds and point to `grok login` instead of waiting without a reason.
+
 ## 1.2.8
 
 - Added a bundled MCP stdio server (`scripts/grok-mcp.mjs`) for MCP clients that cannot load plugins and for gateways such as Toolport. It provides `review`, `adversarial_review`, `audit`, `x_search`, `rescue`, `imagine`, `video`, and `setup`; `rescue` edits files only with `write: true`. The Claude Code and Codex entry points are unchanged.

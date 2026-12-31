@@ -24,7 +24,7 @@ import path from "node:path";
 import { readJsonFile } from "./fs.mjs";
 import { READ_ONLY_GIT_GLOBAL_ARGS } from "./git.mjs";
 import { GrokAcpClient, getAcpPromptFailureEvidence, getAcpPromptSuccessEvidence, createAllowAllPermissionResponder, createReadOnlyPermissionResponder } from "./acp.mjs";
-import { binaryAvailable } from "./process.mjs";
+import { binaryAvailable, runCommand } from "./process.mjs";
 import { READ_ONLY_COMMANDS, classifyShellCommand } from "./shell-allowlist.mjs";
 function looksLikeVerificationCommand(command) {
     return /\b(test|tests|lint|build|typecheck|type-check|check|verify|validate|pytest|jest|vitest|cargo test|npm test|pnpm test|yarn test|go test|mvn test|gradle test|tsc|eslint|ruff)\b/i.test(command);
@@ -159,6 +159,17 @@ function createVideoPermissionHandler(onProgress, onDenied = (_reason) => { }) {
     };
 }
 /**
+ * 401 の再試行をこの回数まで待つ。期限切れの更新は最初の 1〜2 回で済むが、更新できないと
+ * Grok は 50 回（約 50 分）繰り返すため、数秒で打ち切って理由を返す。
+ */
+const AUTH_RETRY_LIMIT = 4;
+/** Grok がサインインの拒否（401）で再試行を続けている通知か。混雑や 5xx の再試行は含めない。 */
+function isAuthRetryExhausted(update) {
+    return update?.sessionUpdate === "retry_state" && update.type === "retrying" &&
+        typeof update.attempt === "number" && update.attempt >= AUTH_RETRY_LIMIT &&
+        typeof update.reason === "string" && /^Re-authenticating after 401\b/.test(update.reason);
+}
+/**
  * ターン中に流れてくる session/update を集約する。
  *
  * Codex 版の TurnCaptureState に相当するが、完了判定を stopReason に委ねられる
@@ -189,12 +200,14 @@ function createTurnCollector(sessionId, options = {}) {
     };
     const handle = (message) => {
         const method = message?.method;
-        // xAI 独自通知。使用量だけ拾い、他は無視する。
+        // xAI 独自通知。使用量とサインイン拒否だけ拾い、他は無視する。
         if (method === "_x.ai/session_notification") {
             const update = message.params?.update;
             if (update?.sessionUpdate === "response_completed" && update.usage) {
                 state.usage = update.usage;
             }
+            if (isAuthRetryExhausted(update))
+                options.onAuthRejected?.();
             return;
         }
         if (method !== "session/update") {
@@ -277,16 +290,17 @@ async function withGrok(cwd, handler, options = {}) {
  * プロンプトを 1 ターン実行し、流れてきた更新を集約して返す。
  */
 async function runPrompt(client, sessionId, promptText, options = {}) {
-    const collector = createTurnCollector(sessionId, { onProgress: options.onProgress, onUpdate: options.onUpdate });
+    // 停止を求められたら応答待ちだけを打ち切り、受信済みの内容を返す。agent は呼び出し元が閉じて停止を確認する。
+    const stop = new AbortController();
+    const collector = createTurnCollector(sessionId, { onProgress: options.onProgress, onUpdate: options.onUpdate,
+        onAuthRejected: () => stop.abort(Object.assign(new Error(t("err.auth_rejected")), { classification: "sign-in-rejected" })) });
     client.setNotificationHandler(collector.handle);
     let stopReason = null;
     let error = null;
     let originalFailure;
     let promptAttempted = false;
     let promptRequestId = null;
-    // 停止を求められたら応答待ちだけを打ち切り、受信済みの内容を返す。agent は呼び出し元が閉じて停止を確認する。
     // 応答後の停止要求で結果を失わないよう、登録は外さない（外すと preload が companion を即座に終了させる）。
-    const stop = new AbortController();
     process.on(STOP_REQUEST_EVENT, () => stop.abort(new Error(t("err.run_stopped"))));
     try {
         promptAttempted = true;
@@ -420,6 +434,11 @@ export function getGrokAvailability(cwd, env = process.env) {
         version: versionStatus.detail ?? null
     };
 }
+/** `grok models` が未認証と答えるか。利用枠は使わない。確かめられないときは期限切れと決めつけない。 */
+function isSignInExpired(cwd, bin, env) {
+    const result = runCommand(bin, ["models"], { cwd, env, shell: process.platform === "win32", timeout: 30000 });
+    return /^\s*You are not authenticated\b/im.test(`${result.stdout}\n${result.stderr}`);
+}
 export async function getGrokAuthStatus(cwd, options = {}) {
     const env = options.env ?? process.env;
     const availability = getGrokAvailability(cwd, env);
@@ -435,6 +454,10 @@ export async function getGrokAuthStatus(cwd, options = {}) {
                 const session = await client.request("session/new", { cwd, mcpServers: [] });
                 if (permissionDenials.length) {
                     return { authenticated: false, reason: "check-failed", detail: permissionDenials.join("; "), availability };
+                }
+                // session/new は期限切れのサインインでも成功するため、Grok 自身の判定も確かめる。
+                if (!usingApiKey && isSignInExpired(cwd, availability.bin, env)) {
+                    return { authenticated: false, reason: "sign-in-rejected", detail: t("err.auth_rejected"), availability };
                 }
                 return {
                     authenticated: true,

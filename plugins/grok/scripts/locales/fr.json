@@ -14,6 +14,7 @@
   "setup.failed": "La vérification de la configuration de Grok a échoué : {detail}.",
   "diag.rpc_error": "Code d'erreur RPC de Grok session/prompt : {code}",
   "diag.usage_exhausted": "Le solde d'utilisation de Grok est épuisé (HTTP 402). Réessayez une fois le solde rétabli.",
+  "diag.auth_rejected": "Reconnectez-vous avec `grok login`, ou vérifiez XAI_API_KEY si vous l'utilisez. Si le problème persiste après la reconnexion, xAI subit peut-être une panne temporaire ; réessayez plus tard.",
   "diag.stop_unconfirmed": "L'arrêt de l'agent Grok n'a pas pu être confirmé.",
   "diag.turn_incomplete": "Le tour Grok ne s'est pas terminé (état : {status}, motif d'arrêt : {stopReason}).",
   "diag.empty_answer": "Grok s'est terminé sans donner de réponse. Les modifications faites avec --write sont conservées ; vérifiez-les avant de relancer.",
@@ -155,6 +156,7 @@
 
   "err.acp_client_closed": "Le client stdio de l'agent grok est fermé.",
   "err.run_stopped": "L'exécution a été arrêtée avant que Grok ait terminé.",
+  "err.auth_rejected": "La connexion à Grok a été refusée (HTTP 401)",
 
   "err.acp_rpc_failed": "grok {method} a échoué.",
 

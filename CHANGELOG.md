@@ -4,6 +4,11 @@ Git のバージョン記録・コミット差分と既存の変更履歴をも�
 
 ## 未リリース
 
+## [1.2.9] — 2027-01-01
+
+- Grok のサインインが切れているとき、`setup` が「認証済み」と表示する問題を直しました。
+- サインインが受け付けられないとき、理由を出さずに待ち続ける問題を直しました。30 秒ほどで止まり、`grok login` の案内を表示します。
+
 ## [1.2.8] — 2027-01-01
 
 - プラグインを読み込めない MCP クライアントや Toolport などのゲートウェイから使える、同梱の MCP stdio サーバー（`plugins/grok/scripts/grok-mcp.mjs`）を追加しました。`review`、`adversarial_review`、`audit`、`x_search`、`rescue`、`imagine`、`video`、`setup` を公開します。`rescue` がファイルを編集するのは `write: true` のときだけです。1 回の実行は 590 秒で打ち切り、`GROK_MCP_TIMEOUT_SECONDS` で変更できます。Claude Code と Codex の入口は変えていません。

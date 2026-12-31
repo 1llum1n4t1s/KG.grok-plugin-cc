@@ -14,6 +14,7 @@
   "setup.failed": "Die Grok-Setup-Prüfung ist fehlgeschlagen: {detail}.",
   "diag.rpc_error": "Grok session/prompt RPC-Fehlercode: {code}",
   "diag.usage_exhausted": "Das Nutzungsguthaben von Grok ist aufgebraucht (HTTP 402). Versuchen Sie es erneut, sobald das Guthaben wieder verfügbar ist.",
+  "diag.auth_rejected": "Melden Sie sich mit `grok login` erneut an oder prüfen Sie XAI_API_KEY, falls Sie ihn verwenden. Besteht das Problem danach weiter, liegt möglicherweise eine vorübergehende Störung bei xAI vor; versuchen Sie es später erneut.",
   "diag.stop_unconfirmed": "Das Beenden des Grok-Agents konnte nicht bestätigt werden.",
   "diag.turn_incomplete": "Der Grok-Durchlauf wurde nicht abgeschlossen (Status: {status}, Stoppgrund: {stopReason}).",
   "diag.empty_answer": "Grok wurde ohne Antwort beendet. Mit --write vorgenommene Änderungen bleiben bestehen; prüfen Sie sie vor einem erneuten Lauf.",
@@ -155,6 +156,7 @@
 
   "err.acp_client_closed": "Der stdio-Client des grok-Agenten ist geschlossen.",
   "err.run_stopped": "Die Ausführung wurde gestoppt, bevor Grok fertig war.",
+  "err.auth_rejected": "Die Grok-Anmeldung wurde abgelehnt (HTTP 401)",
 
   "err.acp_rpc_failed": "grok {method} ist fehlgeschlagen.",
 
