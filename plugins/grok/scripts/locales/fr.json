@@ -16,6 +16,7 @@
   "diag.usage_exhausted": "Le solde d'utilisation de Grok est épuisé (HTTP 402). Réessayez une fois le solde rétabli.",
   "diag.stop_unconfirmed": "L'arrêt de l'agent Grok n'a pas pu être confirmé.",
   "diag.turn_incomplete": "Le tour Grok ne s'est pas terminé (état : {status}, motif d'arrêt : {stopReason}).",
+  "diag.empty_answer": "Grok s'est terminé sans donner de réponse. Les modifications faites avec --write sont conservées ; vérifiez-les avant de relancer.",
   "diag.turn_error": "Erreur Grok : {message}",
   "diag.permission_denied": "Demandes d'autorisation refusées pendant cette exécution : {count}",
   "review.kind.review": "Revue",
@@ -68,8 +69,10 @@
   "imagine.no_image": "Grok n'a pas renvoyé d'image générée depuis le répertoire d'images de la session.",
   "imagine.untrusted_path": "Copie refusée pour un chemin d'image signalé hors du répertoire d'images de session de Grok.",
   "imagine.copy_failed": "Impossible de copier l'image générée : {detail}.",
+  "imagine.unexpected_content": "{path} n'est pas au format attendu",
   "imagine.partial_copy": "{saved} image(s) enregistrée(s), puis la copie des autres a été interrompue : {detail}",
   "imagine.output_escapes": "Le chemin de sortie doit rester dans l'espace de travail : {path}.",
+  "imagine.output_git": "Le chemin de sortie doit être en dehors de .git : {path}.",
   "imagine.output_exists": "Le fichier de sortie existe déjà : {path}.",
   "imagine.output_unusable": "Le chemin de sortie n'est pas un répertoire utilisable : {path}.",
   "imagine.bad_aspect": "Rapport d'aspect non pris en charge : {ratio}. Utilisez l'un de {ratios}.",
@@ -151,6 +154,7 @@
   "err.acp_supervisor_closed": "Le superviseur Grok s'est fermé avant le démarrage.",
 
   "err.acp_client_closed": "Le client stdio de l'agent grok est fermé.",
+  "err.run_stopped": "L'exécution a été arrêtée avant que Grok ait terminé.",
 
   "err.acp_rpc_failed": "grok {method} a échoué.",
 

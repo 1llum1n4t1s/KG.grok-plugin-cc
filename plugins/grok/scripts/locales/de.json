@@ -16,6 +16,7 @@
   "diag.usage_exhausted": "Das Nutzungsguthaben von Grok ist aufgebraucht (HTTP 402). Versuchen Sie es erneut, sobald das Guthaben wieder verfügbar ist.",
   "diag.stop_unconfirmed": "Das Beenden des Grok-Agents konnte nicht bestätigt werden.",
   "diag.turn_incomplete": "Der Grok-Durchlauf wurde nicht abgeschlossen (Status: {status}, Stoppgrund: {stopReason}).",
+  "diag.empty_answer": "Grok wurde ohne Antwort beendet. Mit --write vorgenommene Änderungen bleiben bestehen; prüfen Sie sie vor einem erneuten Lauf.",
   "diag.turn_error": "Grok-Fehler: {message}",
   "diag.permission_denied": "In diesem Lauf abgelehnte Berechtigungsanfragen: {count}",
   "review.kind.review": "Review",
@@ -68,8 +69,10 @@
   "imagine.no_image": "Grok hat kein generiertes Bild aus dem Bildverzeichnis der Sitzung zurückgegeben.",
   "imagine.untrusted_path": "Das Kopieren eines gemeldeten Bildpfads außerhalb des Bildverzeichnisses der Grok-Sitzung wurde verweigert.",
   "imagine.copy_failed": "Das generierte Bild konnte nicht kopiert werden: {detail}.",
+  "imagine.unexpected_content": "{path} hat nicht das erwartete Format",
   "imagine.partial_copy": "{saved} Bild(er) gespeichert, danach wurde das Kopieren der übrigen abgebrochen: {detail}",
   "imagine.output_escapes": "Der Ausgabepfad muss im Workspace bleiben: {path}.",
+  "imagine.output_git": "Der Ausgabepfad muss außerhalb von .git liegen: {path}.",
   "imagine.output_exists": "Die Ausgabedatei existiert bereits: {path}.",
   "imagine.output_unusable": "Der Ausgabepfad ist kein nutzbares Verzeichnis: {path}.",
   "imagine.bad_aspect": "Nicht unterstütztes Seitenverhältnis: {ratio}. Verwenden Sie eines von {ratios}.",
@@ -151,6 +154,7 @@
   "err.acp_supervisor_closed": "Der Grok-Supervisor wurde vor dem Start beendet.",
 
   "err.acp_client_closed": "Der stdio-Client des grok-Agenten ist geschlossen.",
+  "err.run_stopped": "Die Ausführung wurde gestoppt, bevor Grok fertig war.",
 
   "err.acp_rpc_failed": "grok {method} ist fehlgeschlagen.",
 

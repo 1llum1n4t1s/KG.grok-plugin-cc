@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildReviewPrompt, displayTargetLabel, errorDiagnostic, imagineEntitlementDiagnostic, imagineFinalDiagnostic, parseCompanionArgs, resolveModel, reviewKind, setupOutput, turnDiagnosticLines, turnIncomplete, videoPrivacyDiagnostic } from "./lib/companion-logic.mjs";
+import { buildReviewPrompt, displayTargetLabel, emptyAnswerDiagnostic, errorDiagnostic, imagineEntitlementDiagnostic, imagineFinalDiagnostic, parseCompanionArgs, resolveModel, reviewKind, setupOutput, turnDiagnosticLines, turnIncomplete, videoPrivacyDiagnostic } from "./lib/companion-logic.mjs";
 import { readStdinIfPiped } from "./lib/fs.mjs";
 import { collectReviewContext, resolveReviewTarget } from "./lib/git.mjs";
 import { EFFORT_NOT_APPLIED, getGrokAuthStatus, parseStructuredOutput, readOutputSchema, runGrokImagine, runGrokReview, runGrokTurn, runGrokVideo } from "./lib/grok.mjs";
@@ -109,10 +109,11 @@ async function main() {
     assertEffort(options);
     const prompt = await readRunPrompt(options, positionals, cwd);
     const result = await runGrokTurn(cwd, { prompt, model: model(options.model), effort: options.effort, readOnly: !options.write, onProgress: effortNoticeReporter(options.json) });
-    const diagnostic = errorDiagnostic(result.error);
-    console.log(options.json ? JSON.stringify({ ...result, error: diagnostic }, null, 2) : result.finalMessage || result.error?.message || result.stderr || t("cli.no_output"));
+    const empty = emptyAnswerDiagnostic(result);
+    const diagnostic = empty ?? errorDiagnostic(result.error);
+    console.log(options.json ? JSON.stringify({ ...result, ...(empty ? { status: "failed" } : {}), error: diagnostic }, null, 2) : result.finalMessage.trim() && result.finalMessage || result.error?.message || result.stderr || t("cli.no_output"));
     if (!options.json) reportTurnDiagnostics(diagnostic, result, { explainIncomplete: true, errorShown: !result.finalMessage });
-    if (turnIncomplete(result)) process.exitCode = 1;
+    if (empty || turnIncomplete(result)) process.exitCode = 1;
     return;
   }
   if (command === "imagine") {
@@ -141,11 +142,16 @@ async function main() {
     const turnFailed = turnIncomplete(result);
     const partitioned = turnFailed || entitlement ? { accepted: [], rejected: [] } : partitionSessionImages(result.imagePaths ?? [], process.env, result.sessionId);
     // セッション外のパスはコピーしないが、同じ結果にあるセッション画像までは捨てない。
-    const copied = !turnFailed && !entitlement && partitioned.accepted.length
-      ? copySessionImages(partitioned.accepted, destination, cwd) : { saved: [], failure: null };
+    let copied: ReturnType<typeof copySessionImages> = { saved: [], failure: null };
+    if (partitioned.accepted.length) {
+      try { copied = copySessionImages(partitioned.accepted, destination, cwd); }
+      // 生成済みの画像を作り直させないよう、保存に失敗しても元の場所を伝える。
+      catch (error) { throw new Error([error?.message ?? String(error), ...partitioned.accepted.map((file) => t("imagine.left_in_session", { path: file }))].join("\n"), { cause: error }); }
+    }
     const images = copied.saved;
     // 未完了ターンはコピーしないが、生成済みの画像は場所を伝える。パスの報告前に打ち切られた場合はセッションを見る。
-    let unsaved: string[] = [];
+    // 途中でコピーを打ち切ったときは、残りの画像の場所を伝える。
+    let unsaved: string[] = partitioned.accepted.slice(images.length);
     if (turnFailed && !entitlement) {
       // 報告の前に打ち切られた分もあるので、報告されたパスとセッション内のファイルを合わせる。
       const reported = partitionSessionImages(result.imagePaths ?? [], process.env, result.sessionId).accepted;
@@ -153,7 +159,7 @@ async function main() {
       unsaved = [...new Map(files.map((file) => [fs.realpathSync.native(file), file])).values()];
     }
     const { diagnostic, succeeded, status } = imagineFinalDiagnostic({ result, diagnostic: initialDiagnostic, entitlement, turnFailed,
-      savedCount: images.length, rejectedCount: partitioned.rejected.length, copyFailure: copied.failure, unsavedPath: unsaved[0] ?? null });
+      savedCount: images.length, rejectedCount: partitioned.rejected.length, copyFailure: copied.failure, unsavedPath: turnFailed ? unsaved[0] ?? null : null });
     reportMedia({ json: options.json, result, status, succeeded, diagnostic, billing, saved: images,
       noOutput: unsaved.length ? t("imagine.left_in_session", { path: unsaved[0] }) : t("imagine.no_image"),
       extra: { requestedImageModel, images, ...(unsaved.length ? { unsavedPaths: unsaved } : {}), ...(partitioned.rejected.length ? { ignoredPaths: partitioned.rejected } : {}) },
@@ -200,7 +206,7 @@ async function main() {
     if (!turnFailed && first) {
       try { copied = copySessionImages([first], destination, cwd, VIDEO_MEDIA); }
       // 生成済みの動画を作り直させないよう、保存に失敗しても元の場所を伝える。
-      catch (error) { throw new Error(`${error?.message ?? String(error)}\n${t("video.left_in_session", { path: first })}`, { cause: error }); }
+      catch (error) { throw new Error([error?.message ?? String(error), ...found.accepted.map((file) => t("video.left_in_session", { path: file }))].join("\n"), { cause: error }); }
     }
     const videos = copied.saved;
     let { diagnostic, succeeded, status } = imagineFinalDiagnostic({ result, diagnostic: initialDiagnostic, entitlement: privacy, turnFailed,

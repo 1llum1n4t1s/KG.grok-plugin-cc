@@ -99,6 +99,12 @@ export function imagineFinalDiagnostic({ result, diagnostic, entitlement, turnFa
 export function turnIncomplete(result) {
     return result.status !== "completed" || result.stopReason !== "end_turn" || result.turnStopUnconfirmed || result.permissionDenials.length;
 }
+// 正常に終わったのに回答が空の task。頼んだ結果が無いので成功にしない。編集だけが残っている場合があるため確認を促す。
+export function emptyAnswerDiagnostic(result) {
+    if (turnIncomplete(result) || result.finalMessage.trim())
+        return null;
+    return { message: t("cli.no_output"), rpcCode: null, data: null, classification: "empty-answer", guidance: t("diag.empty_answer") };
+}
 // 非 JSON 出力時の stderr 診断の行。順序（RPC コード、利用枠案内、停止未確認）は表示契約なので保つ。
 // 呼び出し側が 1 行ずつ出せるようジェネレーターにして、途中で例外になっても先の行は出る従来の挙動を保つ。
 // explainIncomplete は review 以外で使う（review は render 側で状態と停止理由を表示する）。

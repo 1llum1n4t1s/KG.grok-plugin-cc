@@ -54,7 +54,7 @@ Les clients MCP qui ne peuvent pas charger de plugins et les passerelles comme T
 
 Il fournit `review`, `adversarial_review`, `audit`, `x_search`, `rescue`, `imagine`, `video` et `setup`. `cwd` doit être un chemin absolu. `rescue` ne modifie des fichiers qu'avec `write: true` ; `imagine` et `video` enregistrent leurs fichiers dans `cwd` ; les autres sont en lecture seule. Dans Claude Code et Codex, le plugin suffit.
 
-Réglez le délai d'expiration des requêtes du client sur au moins 600 secondes. Le serveur arrête l'exécution après 590 secondes ; modifiez cette durée avec `GROK_MCP_TIMEOUT_SECONDS`, en restant sous la limite du client.
+Réglez le délai d'expiration des requêtes du client sur au moins 600 secondes. Le serveur arrête l'exécution après 590 secondes ; modifiez cette durée avec `GROK_MCP_TIMEOUT_SECONDS`, en restant au moins 10 secondes sous la limite du client, afin que le résultat d'une exécution arrêtée puisse encore arriver.
 
 ## Langue d'affichage
 

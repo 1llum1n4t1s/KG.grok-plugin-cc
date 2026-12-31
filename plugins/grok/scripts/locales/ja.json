@@ -16,6 +16,7 @@
   "diag.usage_exhausted": "Grok の利用枠が不足しています（HTTP 402）。利用枠の回復後に再実行してください。",
   "diag.stop_unconfirmed": "Grok agent の停止を確認できませんでした。",
   "diag.turn_incomplete": "Grok のターンが完了しませんでした（状態: {status}、停止理由: {stopReason}）。",
+  "diag.empty_answer": "Grok は回答を返さずに終了しました。--write で行った編集は残っているので、再実行の前に確認してください。",
   "diag.turn_error": "Grok のエラー: {message}",
   "diag.permission_denied": "この実行で拒否した権限要求: {count} 件",
   "review.kind.review": "レビュー",
@@ -68,8 +69,10 @@
   "imagine.no_image": "Grok がセッションの画像ディレクトリから生成画像を返しませんでした。",
   "imagine.untrusted_path": "Grok のセッション画像ディレクトリの外にあるパスは、コピーを拒否しました。",
   "imagine.copy_failed": "生成画像をコピーできませんでした: {detail}。",
+  "imagine.unexpected_content": "{path} は想定した形式ではありません",
   "imagine.partial_copy": "{saved} 枚を保存しましたが、残りのコピーを中断しました: {detail}",
   "imagine.output_escapes": "出力先はワークスペースの中に限られます: {path}。",
+  "imagine.output_git": "出力先に .git の中は指定できません: {path}。",
   "imagine.output_exists": "出力ファイルは既に存在します: {path}。",
   "imagine.output_unusable": "出力先は使えるディレクトリではありません: {path}。",
   "imagine.bad_aspect": "未対応のアスペクト比です: {ratio}。次のいずれかを指定してください: {ratios}。",
@@ -151,6 +154,7 @@
   "err.acp_supervisor_closed": "Grok の supervisor が起動前に終了しました。",
 
   "err.acp_client_closed": "grok agent の stdio クライアントは閉じられています。",
+  "err.run_stopped": "Grok の完了前に実行を停止しました。",
 
   "err.acp_rpc_failed": "grok {method} が失敗しました。",
 

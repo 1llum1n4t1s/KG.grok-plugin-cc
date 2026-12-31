@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { installFakeGrok } from "./fake-grok-fixture.mjs";
 import { initGitRepo, makeTempDir, removeTempFixture } from "./helpers.mjs";
@@ -118,22 +118,6 @@ test("the time limit accepts only whole seconds in range", () => {
     for (const value of ["0", "-1", "1.5", "abc", "86401"])
         assert.throws(() => timeoutSeconds(value), /GROK_MCP_TIMEOUT_SECONDS/);
 });
-test("a companion started by the server stops by itself when the server is gone", { timeout: 45000 }, () => {
-    const directory = makeTempDir("grok-mcp-watch-");
-    try {
-        const script = path.join(directory, "wait.mjs");
-        fs.writeFileSync(script, "console.log(process.env.GROK_MCP_PARENT_PID ?? 'removed'); setTimeout(() => console.log('survived'), Number(process.argv[2]));");
-        const start = (parentPid, delay) => spawnSync(process.execPath, ["--no-env-file", "--preload", path.join(root, "scripts", "lib", "mcp-parent-watch.mjs"), script, String(delay)], { env: { ...process.env, GROK_MCP_PARENT_PID: String(parentPid) }, encoding: "utf8", timeout: 20000, windowsHide: true });
-        const gone = spawnSync(process.execPath, ["--version"], { windowsHide: true }).pid;
-        const orphan = start(gone, 15000);
-        assert.equal(orphan.error, undefined);
-        assert.equal(orphan.stdout.trim(), "removed");
-        assert.match(start(process.pid, 2500).stdout, /survived/);
-    }
-    finally {
-        removeTempFixture(directory, { recursive: true, force: true });
-    }
-});
 test("the protocol handshake, tool list, and errors follow MCP", { timeout: 45000 }, async () => {
     const client = connect({ ...process.env });
     try {
@@ -232,6 +216,27 @@ test("tool calls return Grok output, report failures, and stop on cancel and dis
         removeTempFixture(fake.binDir, { recursive: true, force: true });
     }
 });
+// 失敗条件: 完了していた初回のレビュー本文が、JSON の訂正中の時間切れで消える。
+test("a review stopped while repairing its JSON keeps the first answer", { timeout: 45000 }, async () => {
+    const workspace = makeTempDir("grok-mcp-repair-");
+    const fake = installFakeGrok({ replies: [{ text: "FIRST ANSWER, not JSON" }, { text: "partial", hold: true }] });
+    const client = connect({ ...fake.env, GROK_MCP_TIMEOUT_SECONDS: "12" });
+    try {
+        initGitRepo(workspace);
+        fs.writeFileSync(path.join(workspace, "a.txt"), "a\n");
+        const stopped = await client.request(1, "tools/call", { name: "audit", arguments: { cwd: workspace, language: "en" } });
+        assert.equal(fake.readState().prompts.length, 2);
+        assert.equal(stopped.result.isError, true);
+        assert.match(stopped.result.content[0].text, /FIRST ANSWER, not JSON/);
+        assert.match(stopped.result.content.at(-1).text, /Timed out after 12 seconds/);
+    }
+    finally {
+        client.child.stdin.end();
+        await client.closed;
+        for (const directory of [workspace, fake.binDir])
+            removeTempFixture(directory, { recursive: true, force: true });
+    }
+});
 test("imagine returns the saved path and tells where an unsaved image is", { timeout: 45000 }, async () => {
     const workspace = makeTempDir("grok-mcp-media-");
     const home = makeTempDir("grok-mcp-home-");
@@ -249,6 +254,7 @@ test("imagine returns the saved path and tells where an unsaved image is", { tim
     const env = { ...fake.env, HOME: home, USERPROFILE: home };
     delete env.XAI_API_KEY;
     const client = connect(env);
+    let limited;
     try {
         const saved = await client.request(1, "tools/call", { name: "imagine", arguments: { cwd: workspace, prompt: "cube", output: "out" } });
         assert.equal(saved.result.isError, false, JSON.stringify(saved));
@@ -258,10 +264,22 @@ test("imagine returns the saved path and tells where an unsaved image is", { tim
         const unsaved = await client.request(2, "tools/call", { name: "imagine", arguments: { cwd: workspace, prompt: "cube", output: "cat.png" } });
         assert.equal(unsaved.result.isError, true);
         assert.ok(unsaved.result.content.some((item) => item.text.includes(fs.realpathSync(source))), JSON.stringify(unsaved));
+        // 失敗条件: 生成後に時間切れになると場所が分からず、作り直しで利用枠を二重に使う。
+        fs.writeFileSync(fake.env.FAKE_GROK_SCENARIO, JSON.stringify({ holdPrompt: true }));
+        limited = connect({ ...env, GROK_MCP_TIMEOUT_SECONDS: "10" });
+        const timedOut = await limited.request(1, "tools/call", { name: "imagine", arguments: { cwd: workspace, prompt: "cube" } });
+        assert.equal(timedOut.result.isError, true);
+        assert.match(timedOut.result.content.at(-1).text, /Timed out after 10 seconds. The run was stopped/);
+        const stopped = JSON.parse(timedOut.result.content[0].text);
+        assert.equal(stopped.status, "failed");
+        assert.equal(stopped.turnStopUnconfirmed, false);
+        assert.deepEqual(stopped.unsavedPaths.map((file) => fs.realpathSync(file)), [fs.realpathSync(source)]);
+        await until(() => isGone(fake.readState().pid));
     }
     finally {
         client.child.stdin.end();
-        await client.closed;
+        limited?.child.stdin.end();
+        await Promise.all([client.closed, limited?.closed]);
         for (const directory of [workspace, home, fake.binDir])
             removeTempFixture(directory, { recursive: true, force: true });
     }

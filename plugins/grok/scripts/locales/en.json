@@ -16,6 +16,7 @@
   "diag.usage_exhausted": "Grok's usage balance is exhausted (HTTP 402). Retry after the balance recovers.",
   "diag.stop_unconfirmed": "Grok agent stop could not be confirmed.",
   "diag.turn_incomplete": "Grok turn did not complete (status: {status}, stop reason: {stopReason}).",
+  "diag.empty_answer": "Grok finished without an answer. Edits it made with --write remain, so check them before running again.",
   "diag.turn_error": "Grok error: {message}",
   "diag.permission_denied": "Permission requests denied in this run: {count}",
   "review.kind.review": "Review",
@@ -68,8 +69,10 @@
   "imagine.no_image": "Grok did not return a generated image from its session images directory.",
   "imagine.untrusted_path": "Refused to copy a reported image path outside Grok's session images directory.",
   "imagine.copy_failed": "Could not copy the generated image: {detail}.",
+  "imagine.unexpected_content": "{path} is not in the expected format",
   "imagine.partial_copy": "Saved {saved} image(s), then stopped copying the rest: {detail}",
   "imagine.output_escapes": "The output path must stay inside the workspace: {path}.",
+  "imagine.output_git": "The output path must be outside .git: {path}.",
   "imagine.output_exists": "The output file already exists: {path}.",
   "imagine.output_unusable": "The output path is not a usable directory: {path}.",
   "imagine.bad_aspect": "Unsupported aspect ratio: {ratio}. Use one of {ratios}.",
@@ -151,6 +154,7 @@
   "err.acp_supervisor_closed": "Grok supervisor closed before startup.",
 
   "err.acp_client_closed": "grok agent stdio client is closed.",
+  "err.run_stopped": "The run was stopped before Grok finished.",
 
   "err.acp_rpc_failed": "grok {method} failed.",
 

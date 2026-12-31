@@ -4,6 +4,7 @@
  * 画像そのものは Grok Build の image_gen / image_edit がセッション配下へ書く。
  * companion はリポジトリの編集を許可せず、そのファイルだけを出力先へ複製する。
  */
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -27,7 +28,7 @@ export const IMAGE_MEDIA = {
     defaultDirectory: "grok-imagine",
     maxBytes: MAX_IMAGE_BYTES,
     copyFailed: (detail) => t("imagine.copy_failed", { detail }),
-    isContent: () => true
+    isContent: (bytes) => isReferenceImage(bytes) || /^GIF8[79]a/.test(bytes.toString("latin1", 0, 6))
 };
 /** Windows の拡張長プレフィックス `\\?\` を、実ファイルを開くパスから外す。 */
 export function cleanExtendedPath(value) {
@@ -243,8 +244,7 @@ export function assertImagineAspect(ratio) {
         throw new Error(t("imagine.bad_aspect", { ratio, ratios: IMAGINE_ASPECT_RATIOS.join(", ") }));
     }
 }
-/** 参照画像として渡せる形式。拡張子ではなく先頭のバイトで判定する。 */
-function isReferenceImage(file) {
+function readHeader(file) {
     const header = Buffer.alloc(12);
     const fd = fs.openSync(file, "r");
     try {
@@ -253,7 +253,11 @@ function isReferenceImage(file) {
     finally {
         fs.closeSync(fd);
     }
-    const hex = header.toString("hex");
+    return header;
+}
+/** 参照画像として渡せる形式。拡張子ではなく先頭のバイトで判定する。 */
+function isReferenceImage(header) {
+    const hex = header.toString("hex", 0, 8);
     return hex.startsWith("89504e470d0a1a0a") || hex.startsWith("ffd8ff")
         || (header.toString("latin1", 0, 4) === "RIFF" && header.toString("latin1", 8, 12) === "WEBP");
 }
@@ -266,7 +270,7 @@ export function resolveReferenceImages(cwd, values) {
         const file = path.resolve(cwd, value);
         let usable;
         try {
-            usable = fs.statSync(file).isFile() && isReferenceImage(file);
+            usable = fs.statSync(file).isFile() && isReferenceImage(readHeader(file));
         }
         catch (error) {
             throw new Error(t("imagine.reference_unreadable", { path: file, detail: error?.message ?? String(error) }), { cause: error });
@@ -323,15 +327,63 @@ export function withImageModelEnv(env, models) {
     return next;
 }
 /**
+ * ワークスペース内の出力ディレクトリの実体を返す。リンク経由も含め、Git の管理領域（フックなど）へは保存させない。
+ */
+function containOutputDirectory(cwd, target) {
+    let directory;
+    let root;
+    try {
+        directory = containWorkspacePath(cwd, target);
+        root = containWorkspacePath(cwd, ".");
+    }
+    catch (error) {
+        throw new Error(t("imagine.output_unusable", { path: target }), { cause: error });
+    }
+    if (!directory || !root)
+        throw new Error(t("imagine.output_escapes", { path: target }));
+    // Windows は名前の末尾の点と空白、`:` 以降のストリーム名を無視して同じフォルダーを開く。
+    const isGitName = (part) => /^\.git[. ]*(?::.*)?$/i.test(part);
+    // cwd 自体が .git の中にある場合も拒否する。.git の下に置かれた worktree は、自身の .git を持つ最上位から下だけを調べる。
+    let base = root;
+    while (!fs.existsSync(path.join(base, ".git")) && !isGitName(path.basename(base)) && path.dirname(base) !== base)
+        base = path.dirname(base);
+    if (isGitName(path.basename(base)) || path.relative(base, directory).split(path.sep).some(isGitName))
+        throw new Error(t("imagine.output_git", { path: directory }));
+    return directory;
+}
+/** 実際に作れるかを試し、すぐ消す。Windows の accessSync は ACL の拒否を見ない。ファイルとフォルダーでは要る権限が違う。 */
+function assertCanCreate(directory, kind) {
+    const prefix = path.join(directory, ".grok-output-");
+    let probe;
+    if (kind === "directory")
+        probe = fs.mkdtempSync(prefix);
+    else {
+        probe = `${prefix}${randomUUID()}`;
+        fs.closeSync(fs.openSync(probe, "wx"));
+    }
+    // 作成だけを許す共有フォルダーでは消せずに残るが、画像は保存できるので失敗にしない。
+    try {
+        if (kind === "directory")
+            fs.rmdirSync(probe);
+        else
+            fs.unlinkSync(probe);
+    }
+    catch { /* 上記のとおり */ }
+}
+/** Windows で作れない名前、または作れても開けない名前。 */
+function isUnusableName(name) {
+    return process.platform === "win32" && /[<>:"|?*]|[. ]$|^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(name);
+}
+/**
  * 出力先をワークスペース内のディレクトリと、指定されたファイル名に分ける。
  * 画像拡張子が付いていなければディレクトリ、付いていればそのファイル名で保存する。
  */
 export function resolveImagineOutput(cwd, requested, media = IMAGE_MEDIA) {
     const spec = requested?.trim() ? requested.trim() : media.defaultDirectory;
     const asFile = media.extension.test(spec) && !spec.endsWith("/") && !spec.endsWith("\\");
-    const directory = containWorkspacePath(cwd, asFile ? path.dirname(spec) : spec);
+    const directory = containOutputDirectory(cwd, asFile ? path.dirname(spec) : spec);
     const fileName = asFile ? path.basename(spec) : null;
-    if (!directory || (fileName != null && !media.extension.test(fileName)))
+    if ((fileName != null && !media.extension.test(fileName)))
         throw new Error(t("imagine.output_escapes", { path: spec }));
     return { directory, fileName };
 }
@@ -355,10 +407,23 @@ function uniquePath(directory, fileName) {
     return candidate;
 }
 /**
- * 明示したファイル名が使えないと生成後の保存は必ず失敗するため、利用枠を使う前に止める。
- * 生成中に作られる場合があるので、保存時の検査は別に残す。
+ * 出力先のディレクトリや明示したファイル名が使えないと生成後の保存は必ず失敗するため、利用枠を使う前に止める。
+ * 失敗した実行で空のフォルダーを残さないよう、ここでは作らず、存在する最も近い祖先を調べる。
+ * 生成中に変わる場合があるので、保存時の検査は別に残す。
  */
 export function assertImagineOutputAvailable(destination) {
+    const names = destination.fileName ? [destination.fileName] : [];
+    try {
+        let existing = destination.directory;
+        for (; pathOccupancy(existing) === "missing"; existing = path.dirname(existing))
+            names.push(path.basename(existing));
+        if (names.some(isUnusableName) || !fs.statSync(existing).isDirectory())
+            throw new Error("not usable");
+        assertCanCreate(existing, existing === destination.directory ? "file" : "directory");
+    }
+    catch (error) {
+        throw new Error(t("imagine.output_unusable", { path: destination.directory }), { cause: error });
+    }
     if (!destination.fileName)
         return;
     const target = path.join(destination.directory, destination.fileName);
@@ -392,7 +457,7 @@ function writeNewFile(source, target, media) {
         throw new Error(media.copyFailed(error?.message ?? String(error)), { cause: error });
     }
     if (!media.isContent(bytes))
-        throw new Error(media.copyFailed(source));
+        throw new Error(media.copyFailed(t("imagine.unexpected_content", { path: source })));
     const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW ?? 0);
     let fd;
     try {
@@ -432,18 +497,15 @@ function writeNewFile(source, target, media) {
  * 保存済みを返して失敗の理由を failure に載せる（有効な画像が 1 枚でもあれば成功扱い）。
  */
 export function copySessionImages(accepted, destination, cwd, media = IMAGE_MEDIA) {
-    const directory = containWorkspacePath(cwd, destination.directory);
-    if (!directory)
-        throw new Error(t("imagine.output_escapes", { path: destination.directory }));
+    const directory = containOutputDirectory(cwd, destination.directory);
     try {
         fs.mkdirSync(directory, { recursive: true });
     }
     catch (error) {
         throw new Error(t("imagine.output_unusable", { path: directory }), { cause: error });
     }
-    // 作成後も containWorkspacePath で確かめる。native realpath の \\?\ をここで直接比べない。
-    if (!containWorkspacePath(cwd, directory))
-        throw new Error(t("imagine.output_escapes", { path: destination.directory }));
+    // 作成後も確かめる。native realpath の \\?\ をここで直接比べない。
+    containOutputDirectory(cwd, directory);
     const listed = fs.lstatSync(directory);
     if (!listed.isDirectory() || listed.isSymbolicLink())
         throw new Error(t("imagine.output_unusable", { path: directory }));

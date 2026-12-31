@@ -136,6 +136,40 @@ test("imagine does not start Grok when the output file already exists", () => {
   }
 });
 
+test("imagine does not start Grok when the output directory cannot be used", () => {
+  const fake = installFakeGrok({ replies: [{ text: "should not run" }] });
+  const cwd = makeTempDir("grok-imagine-cwd-");
+  fs.writeFileSync(path.join(cwd, "grok-imagine"), "file");
+  const env = { ...fake.env };
+  delete env.XAI_API_KEY;
+  try {
+    for (const [args, message] of [[[], /not a usable directory/], [["--output", ".git/hooks"], /outside \.git/]] as Array<[string[], RegExp]>) {
+      const result = imagine(["imagine", ...args, "cube"], env, cwd);
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, message);
+      assert.equal(fake.readState(), null);
+    }
+  } finally {
+    for (const directory of [cwd, fake.binDir]) removeTempFixture(directory, { recursive: true, force: true });
+  }
+});
+
+test("imagine says where the generated file remains when it cannot be saved", () => {
+  const home = makeTempDir("grok-imagine-home-");
+  const source = sessionImage(home, "fake-session-1", "1.jpg", Buffer.from("not an image"));
+  const fake = installFakeGrok({ replies: [{ updates: imageUpdates(source), text: "saved" }] });
+  const cwd = makeTempDir("grok-imagine-cwd-");
+  const env = { ...fake.env, HOME: home, USERPROFILE: home };
+  delete env.XAI_API_KEY;
+  try {
+    const result = imagine(["imagine", "cube"], env, cwd);
+    assert.equal(result.status, 1, result.stdout);
+    assert.ok(result.stderr.includes(`remains at ${source}`), result.stderr);
+  } finally {
+    for (const directory of [cwd, home, fake.binDir]) removeTempFixture(directory, { recursive: true, force: true });
+  }
+});
+
 test("API key opt-in copies the session image and leaves the repository file untouched", () => {
   const home = makeTempDir("grok-imagine-home-");
   const source = sessionImage(home);
@@ -476,9 +510,11 @@ for (const mode of ["json", "text"]) {
         assert.equal(payload.images.length, 1);
         assert.match(payload.error.message, /Could not copy the generated image/);
         assert.match(payload.error.guidance, /Saved 1 image/);
+        assert.deepEqual(payload.unsavedPaths, [second]);
       } else {
         assert.match(result.stdout, /1\.jpg/);
         assert.match(result.stderr, /Saved 1 image\(s\), then stopped copying the rest/);
+        assert.ok(result.stderr.includes(`remains at ${second}`), result.stderr);
       }
     } finally {
       removeTempFixture(cwd, { recursive: true, force: true });

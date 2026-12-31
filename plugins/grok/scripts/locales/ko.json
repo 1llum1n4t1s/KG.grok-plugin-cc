@@ -16,6 +16,7 @@
   "diag.usage_exhausted": "Grok 사용량 한도가 소진되었습니다(HTTP 402). 한도가 회복된 후 다시 시도하세요.",
   "diag.stop_unconfirmed": "Grok agent의 중지를 확인하지 못했습니다.",
   "diag.turn_incomplete": "Grok 턴이 완료되지 않았습니다(상태: {status}, 중지 이유: {stopReason}).",
+  "diag.empty_answer": "Grok이 답변 없이 종료되었습니다. --write로 수행한 편집은 남아 있으므로 다시 실행하기 전에 확인하세요.",
   "diag.turn_error": "Grok 오류: {message}",
   "diag.permission_denied": "이번 실행에서 거부한 권한 요청: {count}건",
   "review.kind.review": "리뷰",
@@ -68,8 +69,10 @@
   "imagine.no_image": "Grok이 세션 이미지 디렉터리에서 생성된 이미지를 반환하지 않았습니다.",
   "imagine.untrusted_path": "Grok 세션 이미지 디렉터리 밖에 있는 경로는 복사하지 않았습니다.",
   "imagine.copy_failed": "생성된 이미지를 복사할 수 없습니다: {detail}.",
+  "imagine.unexpected_content": "{path}은(는) 예상한 형식이 아닙니다",
   "imagine.partial_copy": "이미지 {saved}장을 저장한 뒤 나머지 복사를 중단했습니다: {detail}",
   "imagine.output_escapes": "출력 경로는 워크스페이스 안에 있어야 합니다: {path}.",
+  "imagine.output_git": "출력 경로는 .git 밖에 있어야 합니다: {path}.",
   "imagine.output_exists": "출력 파일이 이미 있습니다: {path}.",
   "imagine.output_unusable": "출력 경로가 사용할 수 있는 디렉터리가 아닙니다: {path}.",
   "imagine.bad_aspect": "지원되지 않는 화면 비율입니다: {ratio}. 다음 중 하나를 사용하세요: {ratios}.",
@@ -151,6 +154,7 @@
   "err.acp_supervisor_closed": "Grok supervisor가 시작 전에 종료되었습니다.",
 
   "err.acp_client_closed": "grok agent stdio 클라이언트가 닫혀 있습니다.",
+  "err.run_stopped": "Grok이 완료되기 전에 실행이 중지되었습니다.",
 
   "err.acp_rpc_failed": "grok {method}이(가) 실패했습니다.",
 

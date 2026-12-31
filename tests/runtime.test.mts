@@ -588,6 +588,21 @@ for (const replies of [[{ text: "" }], [{ text: "not json" }, { text: "" }]]) {
   });
 }
 
+for (const text of ["", " \n"]) {
+  test(`task fails when the answer is ${text ? "blank" : "empty"}`, () => {
+    const workspace = setupWorkspace({ replies: [{ text }] });
+    const json = companion(["task", "--json", "inspect"], workspace);
+    assert.equal(json.status, 1);
+    const payload = JSON.parse(json.stdout);
+    assert.equal(payload.status, "failed");
+    assert.equal(payload.error.classification, "empty-answer");
+    const plain = companion(["task", "inspect"], workspace);
+    assert.equal(plain.status, 1);
+    assert.match(plain.stdout, /returned no output/);
+    assert.match(plain.stderr, /finished without an answer/);
+  });
+}
+
 const APPROVE_JSON = JSON.stringify({
   verdict: "approve",
   summary: "No material findings.",

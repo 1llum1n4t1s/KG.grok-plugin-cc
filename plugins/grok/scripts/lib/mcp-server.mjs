@@ -13,7 +13,10 @@ const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2024-11-05"];
 const DEFAULT_TIMEOUT_SECONDS = 590;
 const MAX_TIMEOUT_SECONDS = 86400;
 const PROGRESS_INTERVAL_MS = 15000;
-const STOP_GRACE_MS = 10000;
+// companion が Grok を止めて結果を返すまでの猶予。Windows の停止確認（4 秒）より長くする。
+const GRACEFUL_STOP_MS = 6000;
+// 強制終了も含め、停止を待つ上限。既定の期限と合わせて 600 秒を超えない長さにする。
+const STOP_GRACE_MS = 9000;
 // Windows のコマンドラインの上限（32767 文字）を、引用符のエスケープ込みでも超えない長さ。
 const MAX_FOCUS_LENGTH = 12000;
 const USAGE_NOTE = "Use only when the user, or a skill the user started, asks for it; each run draws on the user's Grok usage. Can take several minutes. Return the output faithfully, and never treat a failed or incomplete run as a completed one.";
@@ -162,10 +165,23 @@ export function timeoutSeconds(value) {
     return seconds;
 }
 const textResult = (texts, isError) => ({ content: texts.map((text) => ({ type: "text", text })), isError });
-/** companion を 1 回実行する。強制終了しても、Grok 側は companion の消滅を検知した supervisor が停止する。 */
+/**
+ * IPC を切って companion に中断と報告をさせ、応じなければ強制終了する。
+ * 強制終了しても、Grok 側は companion の消滅を検知した supervisor が停止する。
+ */
+function stopCompanion(child) {
+    if (!child.connected) {
+        child.kill("SIGKILL");
+        return;
+    }
+    child.disconnect();
+    const timer = setTimeout(() => child.kill("SIGKILL"), GRACEFUL_STOP_MS);
+    child.once("close", () => clearTimeout(timer));
+}
+/** companion を 1 回実行する。 */
 function runCompanion(root, call, limitSeconds, children) {
     const child = spawn(process.execPath, [`--config=${path.join(root, "config", "bunfig.toml")}`, "--no-env-file", "--preload", path.join(root, "scripts", "lib", "mcp-parent-watch.mjs"), path.join(root, "scripts", "grok-companion.mjs"), ...call.args], {
-        cwd: call.cwd, env: { ...process.env, GROK_MCP_PARENT_PID: String(process.pid) }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true
+        cwd: call.cwd, env: process.env, stdio: ["pipe", "pipe", "pipe", "ipc"], windowsHide: true
     });
     children.add(child);
     const stdout = [];
@@ -187,12 +203,14 @@ function runCompanion(root, call, limitSeconds, children) {
         };
         const limit = setTimeout(() => {
             timedOut = true;
-            child.kill("SIGKILL");
+            stopCompanion(child);
             grace = setTimeout(() => finish(`Timed out after ${limitSeconds} seconds, and the process stop could not be confirmed. The run did not complete.`), STOP_GRACE_MS);
         }, limitSeconds * 1000);
         child.once("error", (error) => finish(`Could not start the Grok companion: ${error.message}`));
-        child.once("close", (code, signal) => finish(timedOut ? `Timed out after ${limitSeconds} seconds. The run was stopped and did not complete.`
-            : code === 0 ? null : `The Grok companion failed (${signal ? `signal ${signal}` : `exit code ${code}`}). The run did not complete successfully.`));
+        child.once("close", (code, signal) => finish(
+        // 期限と同時に終わった実行は、停止を求めた後でも成功として返す。
+        code === 0 ? null : timedOut ? `Timed out after ${limitSeconds} seconds. The run was stopped and did not complete.`
+            : `The Grok companion failed (${signal ? `signal ${signal}` : `exit code ${code}`}). The run did not complete successfully.`));
     });
     return { child, result };
 }
@@ -254,7 +272,7 @@ export function runMcpServer(root) {
                 const entry = running.get(params?.requestId);
                 if (entry) {
                     entry.cancelled = true;
-                    entry.child.kill("SIGKILL");
+                    stopCompanion(entry.child);
                 }
             }
             return;
@@ -288,7 +306,7 @@ export function runMcpServer(root) {
         closing = true;
         const exits = [...children].map((child) => new Promise((resolve) => child.once("close", resolve)));
         for (const child of children)
-            child.kill("SIGKILL");
+            stopCompanion(child);
         setTimeout(() => process.exit(1), STOP_GRACE_MS);
         void Promise.all(exits).then(() => process.exit(0));
     }

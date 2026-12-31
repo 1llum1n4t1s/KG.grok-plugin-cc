@@ -2,6 +2,7 @@
  * imagine の判定・解決・コピーを、子プロセスを起動せずプロセス内で確かめる。
  * 画像の受け入れ条件、画像モデルの優先順位、出力先の解決、コピーの途中失敗の扱いを表にする。
  */
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -9,6 +10,7 @@ import assert from "node:assert/strict";
 
 import {
   assertImagineAspect,
+  assertImagineOutputAvailable,
   copySessionImages,
   extractGeneratedImagePaths,
   failedToolText,
@@ -284,7 +286,76 @@ describe("with a workspace and a Grok home", () => {
     });
   });
 
+  describe("resolveImagineOutput and .git", () => {
+    const refused = (spec: string) => assert.throws(() => resolveImagineOutput(cwd, spec), /outside \.git/, spec);
+    it("refuses .git and anything under it", () => {
+      fs.mkdirSync(path.join(cwd, ".git", "hooks"), { recursive: true });
+      for (const spec of [".git", ".git/hooks", ".GIT/new", "sub/.git/x", ".git/hooks/cube.png"]) refused(spec);
+    });
+    it("refuses a link into .git", () => {
+      fs.mkdirSync(path.join(cwd, ".git", "hooks"), { recursive: true });
+      const link = path.join(cwd, "pics");
+      fs.symlinkSync(path.join(cwd, ".git", "hooks"), link, process.platform === "win32" ? "junction" : "dir");
+      try { refused("pics"); } finally { fs.rmSync(link); }
+    });
+    it("refuses a workspace that is itself inside .git but allows a worktree there", () => {
+      const inside = path.join(cwd, ".git", "area");
+      fs.mkdirSync(inside, { recursive: true });
+      assert.throws(() => resolveImagineOutput(inside, "out"), /outside \.git/);
+      fs.writeFileSync(path.join(inside, ".git"), "gitdir: elsewhere");
+      fs.mkdirSync(path.join(inside, "sub"));
+      for (const from of [inside, path.join(inside, "sub")]) {
+        assert.equal(path.basename(resolveImagineOutput(from, "out").directory), "out");
+        assert.throws(() => resolveImagineOutput(from, ".git/x"), /not a usable directory|outside \.git/);
+      }
+    });
+    it("allows names that only start like .git", () => {
+      for (const spec of [".github", ".git-images", ".git.bak"]) assert.equal(path.basename(resolveImagineOutput(cwd, spec).directory), spec);
+    });
+  });
+
+  describe("assertImagineOutputAvailable", () => {
+    const check = (spec: string) => assertImagineOutputAvailable(resolveImagineOutput(cwd, spec));
+    it("accepts a new nested directory without creating it", () => {
+      check("a/b/cube.png");
+      assert.deepEqual(fs.readdirSync(cwd), []);
+    });
+    it("refuses a directory that is a file or lies under one", () => {
+      fs.writeFileSync(path.join(cwd, "taken"), "file");
+      for (const spec of ["taken", "taken/below", "taken/cube.png"]) assert.throws(() => check(spec), /not a usable directory/, spec);
+    });
+    it("leaves nothing behind in an existing directory", () => {
+      fs.mkdirSync(path.join(cwd, "pics"));
+      check("pics");
+      assert.deepEqual(fs.readdirSync(path.join(cwd, "pics")), []);
+    });
+    it("refuses a directory without permission to create files", { skip: process.getuid?.() === 0 }, () => {
+      const locked = path.join(cwd, "locked");
+      fs.mkdirSync(locked);
+      const icacls = (...args: string[]) => assert.equal(spawnSync("icacls", [locked, ...args], { windowsHide: true }).status, 0);
+      if (process.platform === "win32") icacls("/deny", "*S-1-1-0:(WD,AD)"); else fs.chmodSync(locked, 0o555);
+      try {
+        for (const spec of ["locked", "locked/new", "locked/cube.png"]) assert.throws(() => check(spec), /not a usable directory/, spec);
+      } finally {
+        if (process.platform === "win32") icacls("/remove:d", "*S-1-1-0"); else fs.chmodSync(locked, 0o755);
+      }
+    });
+    it("refuses names Windows cannot use", { skip: process.platform !== "win32" }, () => {
+      for (const spec of ["a?b", "x:y.png", "dir/nul.png"]) assert.throws(() => check(spec), /usable directory|inside the workspace/, spec);
+    });
+  });
+
   describe("copySessionImages", () => {
+    for (const [name, bytes] of [["1.png", "89504e470d0a1a0a00"], ["1.webp", "524946460000000057454250"], ["1.gif", "474946383961"]]) {
+      it(`accepts the content of ${name}`, () => {
+        copySessionImages([sessionImage("s1", name, Buffer.from(bytes, "hex"))], output(), cwd);
+        assert.deepEqual(listing(), [name]);
+      });
+    }
+    it("refuses content that is not an image", () => {
+      assert.throws(() => copySessionImages([sessionImage("s1", "1.jpg", Buffer.from("not an image"))], output(), cwd), /not in the expected format/);
+      assert.deepEqual(listing(), []);
+    });
     it("copies into a new directory under the source name", () => {
       const source = sessionImage();
       const result = copySessionImages([source], output(), cwd);

@@ -255,6 +255,8 @@ function emitReply(id, sessionId, reply) {
   for (const chunk of String(reply.text ?? "").match(/.{1,8}/gs) ?? []) {
     send({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: chunk } } } });
   }
+  // 本文を送った後、終了応答を返さずに待ち続ける。
+  if (reply.hold) return;
   if (reply.rpcError) {
     send({ jsonrpc: "2.0", id, error: { code: -32000, message: reply.rpcError } });
     return;

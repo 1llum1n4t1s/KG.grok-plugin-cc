@@ -16,6 +16,7 @@
   "diag.usage_exhausted": "O saldo de uso do Grok esgotou (HTTP 402). Tente novamente quando o saldo for restabelecido.",
   "diag.stop_unconfirmed": "Não foi possível confirmar a parada do agent do Grok.",
   "diag.turn_incomplete": "O turno do Grok não foi concluído (status: {status}, motivo da parada: {stopReason}).",
+  "diag.empty_answer": "O Grok terminou sem dar uma resposta. As edições feitas com --write permanecem; verifique-as antes de executar novamente.",
   "diag.turn_error": "Erro do Grok: {message}",
   "diag.permission_denied": "Solicitações de permissão negadas nesta execução: {count}",
   "review.kind.review": "Revisão",
@@ -68,8 +69,10 @@
   "imagine.no_image": "O Grok não retornou uma imagem gerada do diretório de imagens da sessão.",
   "imagine.untrusted_path": "A cópia de um caminho de imagem informado fora do diretório de imagens da sessão do Grok foi recusada.",
   "imagine.copy_failed": "Não foi possível copiar a imagem gerada: {detail}.",
+  "imagine.unexpected_content": "{path} não está no formato esperado",
   "imagine.partial_copy": "{saved} imagem(ns) salva(s); a cópia das demais foi interrompida: {detail}",
   "imagine.output_escapes": "O caminho de saída deve permanecer dentro do workspace: {path}.",
+  "imagine.output_git": "O caminho de saída deve ficar fora de .git: {path}.",
   "imagine.output_exists": "O arquivo de saída já existe: {path}.",
   "imagine.output_unusable": "O caminho de saída não é um diretório utilizável: {path}.",
   "imagine.bad_aspect": "Proporção não compatível: {ratio}. Use uma de {ratios}.",
@@ -151,6 +154,7 @@
   "err.acp_supervisor_closed": "O supervisor do Grok foi encerrado antes de iniciar.",
 
   "err.acp_client_closed": "O cliente stdio do agente grok está fechado.",
+  "err.run_stopped": "A execução foi interrompida antes que o Grok terminasse.",
 
   "err.acp_rpc_failed": "grok {method} falhou.",
 

@@ -54,7 +54,7 @@ companion 套用唯讀權限允許清單，並檢查 ACP 檔案請求的路徑�
 
 提供 `review`、`adversarial_review`、`audit`、`x_search`、`rescue`、`imagine`、`video` 和 `setup`；`cwd` 必須是絕對路徑。`rescue` 僅在 `write: true` 時編輯檔案，`imagine` 和 `video` 將檔案儲存在 `cwd` 內，其餘為唯讀。在 Claude Code 和 Codex 中，使用外掛本身即可。
 
-請將用戶端的請求逾時設為至少 600 秒。伺服器會在 590 秒後停止執行；可用 `GROK_MCP_TIMEOUT_SECONDS` 變更，並使其小於用戶端的上限。
+請將用戶端的請求逾時設為至少 600 秒。伺服器會在 590 秒後停止執行；可用 `GROK_MCP_TIMEOUT_SECONDS` 變更，並使其至少比用戶端的上限短 10 秒，以便仍能收到被停止執行的結果。
 
 ## 顯示語言
 

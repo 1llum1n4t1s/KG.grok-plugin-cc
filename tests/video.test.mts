@@ -92,9 +92,10 @@ test("video reports a Zero Data Retention refusal and points to /privacy", () =>
 test("video does not copy a file that is not MP4 and says where it is", () => {
   withVideo({ text: "saved" }, ({ home, cwd, run }) => {
     const source = sessionVideo(home, "1.mp4", Buffer.from("not a video at all"));
+    const other = sessionVideo(home, "2.mp4");
     const result = run("cube");
     assert.equal(result.status, 1, result.stdout);
-    assert.ok(result.stderr.includes(source), result.stderr);
+    for (const file of [source, other]) assert.ok(result.stderr.includes(`remains at ${file}`), result.stderr);
     assert.deepEqual(fs.readdirSync(path.join(cwd, "grok-video")), []);
   });
 });

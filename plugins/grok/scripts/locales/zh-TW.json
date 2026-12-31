@@ -16,6 +16,7 @@
   "diag.usage_exhausted": "Grok 的用量額度已用盡（HTTP 402）。請在額度恢復後重試。",
   "diag.stop_unconfirmed": "無法確認 Grok agent 已停止。",
   "diag.turn_incomplete": "Grok 回合未完成（狀態：{status}，停止原因：{stopReason}）。",
+  "diag.empty_answer": "Grok 結束時沒有提供回答。使用 --write 所做的編輯仍然保留，請在重新執行前檢查。",
   "diag.turn_error": "Grok 錯誤：{message}",
   "diag.permission_denied": "本次執行中被拒絕的權限請求：{count} 個",
   "review.kind.review": "審查",
@@ -68,8 +69,10 @@
   "imagine.no_image": "Grok 沒有從工作階段的影像目錄回傳產生的影像。",
   "imagine.untrusted_path": "已拒絕複製 Grok 工作階段影像目錄之外的回報路徑。",
   "imagine.copy_failed": "無法複製產生的影像：{detail}。",
+  "imagine.unexpected_content": "{path} 不是預期的格式",
   "imagine.partial_copy": "已儲存 {saved} 張圖片，其餘圖片的複製已中止：{detail}",
   "imagine.output_escapes": "輸出路徑必須位於工作區內：{path}。",
+  "imagine.output_git": "輸出路徑不能位於 .git 內：{path}。",
   "imagine.output_exists": "輸出檔案已存在：{path}。",
   "imagine.output_unusable": "輸出路徑不是可用的目錄：{path}。",
   "imagine.bad_aspect": "不支援的長寬比：{ratio}。請使用下列其中之一：{ratios}。",
@@ -151,6 +154,7 @@
   "err.acp_supervisor_closed": "Grok supervisor 在啟動前已關閉。",
 
   "err.acp_client_closed": "grok agent 的 stdio 用戶端已關閉。",
+  "err.run_stopped": "在 Grok 完成之前已停止執行。",
 
   "err.acp_rpc_failed": "grok {method} 失敗。",
 

@@ -2,6 +2,7 @@ import type { AcpClientOptions, AcpNotification, SessionUpdate, SessionUpdateNot
 import { emitProgress, startSession, type ProgressReporter } from "./session-config.mjs";
 export { EFFORT_NOT_APPLIED } from "./session-config.mjs";
 import { runAndClose } from "./owned-client.mjs";
+import { STOP_REQUEST_EVENT } from "./stop-request.mjs";
 interface GrokOptions {
   grokBin?: string;
   onStderr?: (chunk: string) => void;
@@ -351,10 +352,14 @@ async function runPrompt(client, sessionId, promptText, options: GrokOptions = {
   let originalFailure;
   let promptAttempted = false;
   let promptRequestId = null;
+  // 停止を求められたら応答待ちだけを打ち切り、受信済みの内容を返す。agent は呼び出し元が閉じて停止を確認する。
+  // 応答後の停止要求で結果を失わないよう、登録は外さない（外すと preload が companion を即座に終了させる）。
+  const stop = new AbortController();
+  process.on(STOP_REQUEST_EVENT, () => stop.abort(new Error(t("err.run_stopped"))));
   try {
     promptAttempted = true;
     promptRequestId = client.nextId;
-    const response = await client.request("session/prompt", { sessionId, prompt: [{ type: "text", text: promptText }] });
+    const response = await client.request("session/prompt", { sessionId, prompt: [{ type: "text", text: promptText }] }, { signal: stop.signal });
     const evidence = getAcpPromptSuccessEvidence(response, client);
     if (!evidence || evidence.method !== "session/prompt" || evidence.requestId !== promptRequestId) {
       throw Object.assign(new Error(t("err.prompt_unverified")), { turnStopUnconfirmed: true });
@@ -375,7 +380,7 @@ async function runPrompt(client, sessionId, promptText, options: GrokOptions = {
   let reportedUnconfirmed = false;
   try { reportedUnconfirmed = error?.turnStopUnconfirmed === true || (originalFailure != null && originalFailure !== error && originalFailure.turnStopUnconfirmed === true); }
   catch { reportedUnconfirmed = true; }
-  return { ...collector.state, error, turnStopUnconfirmed: Boolean(reportedUnconfirmed || (error && promptAttempted && !terminal)), promptNotSent: !promptAttempted };
+  return { ...collector.state, error, turnStopUnconfirmed: Boolean(reportedUnconfirmed || (error && promptAttempted && !terminal && error !== stop.signal.reason)), promptNotSent: !promptAttempted, stopRequested: error != null && error === stop.signal.reason };
 
 }
 
@@ -651,7 +656,8 @@ export async function runGrokReview(cwd, options: GrokOptions = {}) {
           // 訂正に失敗しても最新の本文・終了理由・エラーを返す。
           // 監査自体の思考サマリは初回のものを残し、JSON訂正の成否とは分ける。
           // 初回 prompt は送信・終端済みなので、repair の未送信を実行全体の未送信にしない。
-          turnState = { ...retry, reasoning: turnState.reasoning, promptNotSent: false };
+          // 訂正中に停止を求められたときは、完了していた初回の本文を残す（error があるので成功にはならない）。
+          turnState = { ...retry, ...(retry.stopRequested ? { agentMessage: turnState.agentMessage } : {}), reasoning: turnState.reasoning, promptNotSent: false };
           repaired = !retry.error && retry.stopReason === "end_turn" && Boolean(retry.agentMessage) &&
             !parseStructuredOutput(retry.agentMessage).parseError;
         }
