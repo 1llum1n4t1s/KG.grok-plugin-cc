@@ -71,6 +71,22 @@ test("X search stays read-only and carries the search instructions", () => {
     assert.match(call.input, /author, date, and URL/);
     assert.match(call.input, /`ja`/);
 });
+test("rescue edits only when write is true", () => {
+    const task = "--write \"x\"\nfix it ";
+    assert.deepEqual(build("rescue", { cwd, task }), { args: ["task"], cwd, input: task });
+    assert.deepEqual(build("rescue", { cwd, task, write: false }).args, ["task"]);
+    assert.deepEqual(build("rescue", { cwd, task, write: true, model: "grok-4.7", effort: "high" }).args, ["task", "--write", "--model", "grok-4.7", "--effort", "high"]);
+    assert.throws(() => build("rescue", { cwd, task, write: "true" }), /write must be a boolean/);
+    assert.throws(() => build("rescue", { cwd, task: " " }), /task is required/);
+});
+test("media tools ask for JSON and pass the prompt through standard input", () => {
+    const prompt = "--allow-api-billing 猫";
+    assert.deepEqual(build("imagine", { cwd, prompt, output: "out", aspect: "16:9", image_model: "auto", image_edit_model: "m", allow_api_billing: false }), { args: ["imagine", "--json", "--output", "out", "--aspect", "16:9", "--image-model", "auto", "--image-edit-model", "m"], cwd, input: prompt });
+    assert.deepEqual(build("imagine", { cwd, prompt, allow_api_billing: true }).args, ["imagine", "--json", "--allow-api-billing"]);
+    assert.deepEqual(build("video", { cwd, prompt, first_frame: "/w/a.jpg", last_frame: "/w/b.jpg", duration: 5, resolution: "720p", aspect: "16:9", output: "a.mp4" }).args, ["video", "--json", "--output", "a.mp4", "--duration", "5", "--resolution", "720p", "--aspect", "16:9", "--first-frame", "/w/a.jpg", "--last-frame", "/w/b.jpg"]);
+    assert.throws(() => build("video", { cwd, prompt, duration: "5" }), /duration must be an integer/);
+    assert.throws(() => build("imagine", { cwd, prompt, write: true }), /Unknown argument: write/);
+});
 test("invalid arguments are rejected before anything runs", () => {
     const valid = { cwd, language: "en" };
     for (const [args, message] of [
@@ -124,11 +140,12 @@ test("the protocol handshake, tool list, and errors follow MCP", { timeout: 4500
         assert.equal((await client.request(2, "initialize", { protocolVersion: "1999-01-01" })).result.protocolVersion, "2025-11-25");
         client.send({ method: "notifications/initialized" });
         const { tools } = (await client.request(3, "tools/list")).result;
-        assert.deepEqual(tools.map((tool) => tool.name), ["review", "adversarial_review", "audit", "x_search", "setup"]);
-        assert.ok(tools.every((tool) => tool.annotations.readOnlyHint && tool.inputSchema.additionalProperties === false));
+        assert.deepEqual(tools.map((tool) => tool.name), ["review", "adversarial_review", "audit", "x_search", "rescue", "imagine", "video", "setup"]);
+        assert.ok(tools.every((tool) => tool.inputSchema.additionalProperties === false));
+        assert.deepEqual(tools.filter((tool) => !tool.annotations.readOnlyHint).map((tool) => [tool.name, tool.annotations.destructiveHint]), [["rescue", true], ["imagine", false], ["video", false]]);
         assert.deepEqual((await client.request(4, "ping")).result, {});
         assert.equal((await client.request(5, "resources/list")).error.code, -32601);
-        assert.equal((await client.request(6, "tools/call", { name: "rescue", arguments: {} })).error.code, -32602);
+        assert.equal((await client.request(6, "tools/call", { name: "task", arguments: {} })).error.code, -32602);
         const invalid = await client.request(7, "tools/call", { name: "review", arguments: { cwd: "relative", language: "en" } });
         assert.equal(invalid.result.isError, true);
         client.child.stdin.write("{broken\n");
@@ -163,6 +180,19 @@ test("tool calls return Grok output, report failures, and stop on cancel and dis
         const failed = await call(3, "x_search", { query: "q" });
         assert.equal(failed.result.isError, true);
         assert.match(JSON.stringify(failed.result.content), /fixture failure.*exit code 1/s);
+        const writing = { replies: [{ requestPermissionFor: { title: "Edit a file", kind: "edit", rawInput: { path: "made.txt" } }, text: "edit allowed", onDenied: { text: "edit denied" } }] };
+        scenario(writing);
+        const readOnly = await call(10, "rescue", { language: undefined, task: "make a file" });
+        assert.equal(readOnly.result.isError, true);
+        assert.match(readOnly.result.content[0].text, /edit denied/);
+        scenario(writing);
+        const written = await call(11, "rescue", { language: undefined, task: "make a file", write: true });
+        assert.equal(written.result.isError, false, JSON.stringify(written));
+        assert.match(written.result.content[0].text, /edit allowed/);
+        // fake の環境には XAI_API_KEY があるので、同意が無ければ Grok を起動しない。
+        const refused = await call(12, "imagine", { language: undefined, prompt: "a cat" });
+        assert.equal(refused.result.isError, true);
+        assert.equal(JSON.parse(refused.result.content[0].text).error.classification, "api-billing-required");
         // 直前の実行の state を読まないよう、新しい agent の PID を待つ。
         const holding = (previous) => until(() => { const state = fake.readState(); return state?.pid !== previous && state.prompts.length ? state.pid : 0; });
         scenario({ holdPrompt: true });
@@ -197,5 +227,39 @@ test("tool calls return Grok output, report failures, and stop on cancel and dis
         await Promise.all([client.closed, limited?.closed]);
         removeTempFixture(workspace, { recursive: true, force: true });
         removeTempFixture(fake.binDir, { recursive: true, force: true });
+    }
+});
+test("imagine returns the saved path and tells where an unsaved image is", { timeout: 45000 }, async () => {
+    const workspace = makeTempDir("grok-mcp-media-");
+    const home = makeTempDir("grok-mcp-home-");
+    const source = path.join(home, ".grok", "sessions", "cwd", "fake-session-1", "images", "1.jpg");
+    fs.mkdirSync(path.dirname(source), { recursive: true });
+    fs.writeFileSync(source, Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0xff, 0xd9]));
+    const fake = installFakeGrok({ replies: [{
+                requestPermissionFor: { title: "image_gen", kind: "other", rawInput: { prompt: "cube" } },
+                updates: [
+                    { sessionUpdate: "tool_call", toolCallId: "call-img", title: "image_gen", rawInput: { prompt: "cube" } },
+                    { sessionUpdate: "tool_call_update", toolCallId: "call-img", status: "completed", content: [{ type: "content", content: { type: "text", text: JSON.stringify({ path: source, filename: "1.jpg", session_folder: "images" }) } }] }
+                ],
+                text: "saved"
+            }] });
+    const env = { ...fake.env, HOME: home, USERPROFILE: home };
+    delete env.XAI_API_KEY;
+    const client = connect(env);
+    try {
+        const saved = await client.request(1, "tools/call", { name: "imagine", arguments: { cwd: workspace, prompt: "cube", output: "out" } });
+        assert.equal(saved.result.isError, false, JSON.stringify(saved));
+        const report = JSON.parse(saved.result.content[0].text);
+        assert.equal(report.status, "completed");
+        assert.ok(fs.existsSync(report.images[0].saved));
+        const unsaved = await client.request(2, "tools/call", { name: "imagine", arguments: { cwd: workspace, prompt: "cube", output: "cat.png" } });
+        assert.equal(unsaved.result.isError, true);
+        assert.ok(unsaved.result.content.some((item) => item.text.includes(fs.realpathSync(source))), JSON.stringify(unsaved));
+    }
+    finally {
+        client.child.stdin.end();
+        await client.closed;
+        for (const directory of [workspace, home, fake.binDir])
+            removeTempFixture(directory, { recursive: true, force: true });
     }
 });

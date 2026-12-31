@@ -52,7 +52,7 @@ Clientes MCP que não conseguem carregar plugins e gateways como o Toolport pode
 }
 ```
 
-Ele oferece `review`, `adversarial_review`, `audit`, `x_search` e `setup`; todas são somente leitura, e `cwd` deve ser um caminho absoluto. No Claude Code e no Codex, o plugin já é suficiente.
+Ele oferece `review`, `adversarial_review`, `audit`, `x_search`, `rescue`, `imagine`, `video` e `setup`. `cwd` deve ser um caminho absoluto. `rescue` só edita arquivos com `write: true`; `imagine` e `video` salvam arquivos dentro de `cwd`; as demais são somente leitura. No Claude Code e no Codex, o plugin já é suficiente.
 
 Defina o tempo limite das solicitações do cliente em pelo menos 600 segundos. O servidor interrompe a execução após 590 segundos; altere isso com `GROK_MCP_TIMEOUT_SECONDS`, mantendo o valor abaixo do limite do cliente.
 

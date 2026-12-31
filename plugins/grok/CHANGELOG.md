@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Added a bundled MCP stdio server (`scripts/grok-mcp.mjs`) for MCP clients that cannot load plugins and for gateways such as Toolport. It provides the read-only tools `review`, `adversarial_review`, `audit`, `x_search`, and `setup`. The Claude Code and Codex entry points are unchanged.
+- Added a bundled MCP stdio server (`scripts/grok-mcp.mjs`) for MCP clients that cannot load plugins and for gateways such as Toolport. It provides `review`, `adversarial_review`, `audit`, `x_search`, `rescue`, `imagine`, `video`, and `setup`; `rescue` edits files only with `write: true`. The Claude Code and Codex entry points are unchanged.
 
 ## 1.2.7
 

@@ -52,7 +52,7 @@ companion 应用只读权限允许列表，并检查 ACP 文件请求的路径�
 }
 ```
 
-提供 `review`、`adversarial_review`、`audit`、`x_search` 和 `setup`，全部为只读；`cwd` 必须是绝对路径。在 Claude Code 和 Codex 中，使用插件本身即可。
+提供 `review`、`adversarial_review`、`audit`、`x_search`、`rescue`、`imagine`、`video` 和 `setup`；`cwd` 必须是绝对路径。`rescue` 仅在 `write: true` 时编辑文件，`imagine` 和 `video` 将文件保存在 `cwd` 内，其余为只读。在 Claude Code 和 Codex 中，使用插件本身即可。
 
 请将客户端的请求超时设为至少 600 秒。服务器会在 590 秒后停止运行；可用 `GROK_MCP_TIMEOUT_SECONDS` 更改，并使其小于客户端的上限。
 

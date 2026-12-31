@@ -52,7 +52,7 @@ MCP-Clients, die keine Plugins laden können, und Gateways wie Toolport können 
 }
 ```
 
-Er stellt `review`, `adversarial_review`, `audit`, `x_search` und `setup` bereit; alle sind schreibgeschützt, und `cwd` muss ein absoluter Pfad sein. In Claude Code und Codex genügt das Plugin selbst.
+Er stellt `review`, `adversarial_review`, `audit`, `x_search`, `rescue`, `imagine`, `video` und `setup` bereit. `cwd` muss ein absoluter Pfad sein. `rescue` bearbeitet Dateien nur mit `write: true`; `imagine` und `video` speichern Dateien innerhalb von `cwd`; die übrigen sind schreibgeschützt. In Claude Code und Codex genügt das Plugin selbst.
 
 Setzen Sie das Anfrage-Timeout des Clients auf mindestens 600 Sekunden. Der Server beendet einen Lauf nach 590 Sekunden; ändern Sie dies mit `GROK_MCP_TIMEOUT_SECONDS` und bleiben Sie unter dem Limit des Clients.
 

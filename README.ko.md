@@ -52,7 +52,7 @@ companion은 읽기 전용 권한 허용 목록을 적용하고 ACP 파일 요�
 }
 ```
 
-`review`, `adversarial_review`, `audit`, `x_search`, `setup`을 제공하며 모두 읽기 전용입니다. `cwd`는 절대 경로여야 합니다. Claude Code와 Codex에서는 플러그인만으로 충분합니다.
+`review`, `adversarial_review`, `audit`, `x_search`, `rescue`, `imagine`, `video`, `setup`을 제공합니다. `cwd`는 절대 경로여야 합니다. `rescue`는 `write: true`일 때만 파일을 편집하고, `imagine`과 `video`는 `cwd` 안에 저장하며, 나머지는 읽기 전용입니다. Claude Code와 Codex에서는 플러그인만으로 충분합니다.
 
 클라이언트의 요청 제한 시간을 600초 이상으로 설정하세요. 서버는 590초 후 실행을 중지합니다. `GROK_MCP_TIMEOUT_SECONDS`로 변경할 수 있으며 클라이언트의 제한보다 짧게 지정하세요.
 

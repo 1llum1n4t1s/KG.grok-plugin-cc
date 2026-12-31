@@ -2,7 +2,7 @@
 
 ## 目的と構造
 
-Claude Code・Codex と、MCP クライアント（読み取り専用の機能のみ）から既存の Grok Build CLI を呼び出す薄い橋渡し。認証・モデル・外部サービス・会話の継続は Grok Build が担う。
+Claude Code・Codex と、MCP クライアントから既存の Grok Build CLI を呼び出す薄い橋渡し。認証・モデル・外部サービス・会話の継続は Grok Build が担う。
 
 ## 主要コンポーネント
 
@@ -14,7 +14,7 @@ Claude 専用 helper（`commands/`・`agents/`・`claude-skills/`）と Codex �
 
 各 review、adversarial-review、audit、task、imagine、video は一度だけ前景で新しい Grok ACP セッションを開始し、結果をその実行から直接返す。独自 broker、ジョブ台帳、移行、自動 hook は通常経路に含めず、会話再開は Grok 本体が担う。
 
-MCP の入口（`grok-mcp.mjs`）は読み取り専用の機能だけを公開し、呼び出しごとに companion を子プロセスとして 1 回実行する。
+MCP の入口（`grok-mcp.mjs`）は companion の各機能をツールとして公開し、呼び出しごとに companion を子プロセスとして 1 回実行する。
 
 詳細: [プロセス所有・ACP 接続・レビュー送信](docs/design/execution-flow.md)
 

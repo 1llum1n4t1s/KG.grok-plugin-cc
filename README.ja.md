@@ -52,7 +52,7 @@ companion は読み取り専用の権限を許可リストで判定し、ACP の
 }
 ```
 
-使えるツールは `review`・`adversarial_review`・`audit`・`x_search`・`setup` で、すべて読み取り専用です。`cwd` には絶対パスを渡します。Claude Code と Codex では、プラグインだけで足ります。
+使えるツールは `review`・`adversarial_review`・`audit`・`x_search`・`rescue`・`imagine`・`video`・`setup` です。`cwd` には絶対パスを渡します。`rescue` がファイルを編集するのは `write: true` のときだけで、`imagine` と `video` は `cwd` の中へ保存します。ほかは読み取り専用です。Claude Code と Codex では、プラグインだけで足ります。
 
 クライアントのリクエストのタイムアウトは 600 秒以上にしてください。サーバーは 590 秒で実行を止めます。変えるときは `GROK_MCP_TIMEOUT_SECONDS` に、クライアントの上限より短い秒数を指定します。
 
