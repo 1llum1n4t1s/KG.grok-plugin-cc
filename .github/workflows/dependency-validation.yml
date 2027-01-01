@@ -94,6 +94,11 @@ jobs:
       # GROK_TEST_SHIM to the real process ownership and Git boundary tests.
       # Exercise checked-in helper executables; do not replace them before tests.
       - name: Test committed Windows distribution and native boundaries
+        # GitHub ランナーの既定 TEMP は 8.3 短縮名（RUNNER~1 を含むパス）になり、テストの後片付けで
+        # パスの照合が食い違うため、長い名前の runner.temp を TEMP/TMP にする。
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: bun run test
 
   windows-architecture-smoke:

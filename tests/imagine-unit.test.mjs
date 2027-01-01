@@ -330,7 +330,7 @@ describe("with a workspace and a Grok home", () => {
                 // 管理者の Git Bash から起動すると、バックアップ特権が引き継がれて拒否の設定が効かない。
                 let bypassed = true;
                 try {
-                    fs.writeFileSync(path.join(locked, "probe"), "");
+                    fs.closeSync(fs.openSync(path.join(locked, "probe"), "wx"));
                 }
                 catch {
                     bypassed = false;
