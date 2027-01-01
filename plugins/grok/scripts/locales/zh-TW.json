@@ -1,5 +1,5 @@
 {
-  "cli.usage": "用法: grok-companion.mjs <setup|review|adversarial-review|audit|task|imagine|video> [options] [prompt]\nReview: --base <ref> --scope <auto|working-tree|branch> --language <tag> --model <model> --cwd <path> --json\n審查範圍 auto 與 working-tree 需要 Windows；若無法完整收集安全的快照，將會失敗。\n在 macOS/Linux 上，針對已提交的變更請使用 --scope branch 或 --base <ref>；未提交的變更不包含在比較差異中，但周邊檔案仍可能從工作樹讀取。審查整個儲存庫請使用 audit。\nTask: --model <model> --effort <low|medium|high> --cwd <path> --prompt-file <path> --write --json\nImagine: --model <model> --effort <low|medium|high> --cwd <path> --prompt-file <path> --output <path> --aspect <ratio> --image <path> --image-model <id> --image-edit-model <id> --allow-api-billing --json\nVideo: --model <model> --effort <low|medium|high> --cwd <path> --prompt-file <path> --output <path> --duration <1-15> --resolution <480p|720p> --aspect <1:1|16:9|9:16|4:3|3:4|3:2|2:3> --first-frame <path> and/or --last-frame <path> --allow-api-billing --json\n每個指令都會在前景執行一個新的 Grok 工作階段。如需繼續，請使用 Grok 本身的 resume 指令。",
+  "cli.usage": "用法: grok-companion.mjs <setup|review|adversarial-review|audit|task|imagine|video> [options] [prompt]\nReview: --base <ref> --scope <auto|working-tree|branch> --language <tag> --model <model> --effort <low|medium|high> --cwd <path> --json\n審查範圍 auto 與 working-tree 需要 Windows；若無法完整收集安全的快照，將會失敗。\n在 macOS/Linux 上，針對已提交的變更請使用 --scope branch 或 --base <ref>；未提交的變更不包含在比較差異中，但周邊檔案仍可能從工作樹讀取。審查整個儲存庫請使用 audit。\nTask: --model <model> --effort <low|medium|high> --cwd <path> --prompt-file <path> --write --json\nImagine: --model <model> --effort <low|medium|high> --cwd <path> --prompt-file <path> --output <path> --aspect <ratio> --image <path> --image-model <id> --image-edit-model <id> --allow-api-billing --json\nVideo: --model <model> --effort <low|medium|high> --cwd <path> --prompt-file <path> --output <path> --duration <1-15> --resolution <480p|720p> --aspect <1:1|16:9|9:16|4:3|3:4|3:2|2:3> --first-frame <path> and/or --last-frame <path> --allow-api-billing --json\n每個指令都會在前景執行一個新的 Grok 工作階段。如需繼續，請使用 Grok 本身的 resume 指令。",
   "cli.disabled": "{name} 已不再支援。請使用 Grok 本身的指令來繼續或管理工作階段。",
   "cli.unknown_command": "未知的指令：{command}",
   "cli.unknown_setup_argument": "未知的 setup 引數：{argument}",
@@ -12,6 +12,10 @@
   "setup.authenticated": "Grok 已通過驗證（{method}）。",
   "setup.incomplete": "Grok 設定檢查未完成。",
   "setup.failed": "Grok 設定檢查失敗：{detail}。",
+  "setup.models": "可用模型：{models}",
+  "setup.default_model": "此外掛程式預設使用的模型：{model}",
+  "setup.plan_usage": "方案剩餘額度（來自 `grok usage`）：",
+  "setup.plan_usage_unavailable": "此處無法取得方案剩餘額度。啟動 grok 後執行 /usage 即可查看。",
   "diag.rpc_error": "Grok session/prompt RPC 錯誤碼：{code}",
   "diag.usage_exhausted": "Grok 的用量額度已用盡（HTTP 402）。請在額度恢復後重試。",
   "diag.auth_rejected": "請用 `grok login` 重新登入；如果使用 XAI_API_KEY，請檢查該金鑰。重新登入後仍然出現時，可能是 xAI 的暫時故障，請稍後再試。",

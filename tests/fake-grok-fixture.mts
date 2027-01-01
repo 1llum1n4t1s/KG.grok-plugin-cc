@@ -36,6 +36,8 @@ export interface FakeGrokScenario {
   holdPrompt?: boolean;
   /** `grok models` に未認証と答えさせる。 */
   signInExpired?: boolean;
+  /** `grok usage` の応答。未指定なら実物の現状と同じく失敗させる。呼び出しは `<シナリオ>.usage` に記録する。 */
+  usage?: { stdout?: string; status?: number };
   replies?: Record<string, unknown>[];
 }
 
@@ -65,6 +67,16 @@ if (argv[0] === "agent" && argv[1] === "stdio" && argv.includes("--help")) {
 if (argv[0] === "models") {
   process.stdout.write(scenario.signInExpired ? "You are not authenticated.\\n\\nDefault model: grok-4.7\\n" : "Default model: grok-4.7\\n");
   process.exit(0);
+}
+
+if (argv[0] === "usage") {
+  if (SCENARIO_PATH) fs.appendFileSync(SCENARIO_PATH + ".usage", "called\\n");
+  if (scenario.usage) {
+    process.stdout.write(scenario.usage.stdout ?? "");
+    process.exit(scenario.usage.status ?? 0);
+  }
+  process.stderr.write("Error: \`grok usage\` can't show your plan's usage here yet. Run /usage inside grok instead.\\n");
+  process.exit(1);
 }
 
 if (!(argv[0] === "agent" && argv[1] === "stdio")) {

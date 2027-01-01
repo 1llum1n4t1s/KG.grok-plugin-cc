@@ -30,10 +30,10 @@ Enable auto-update under `/plugin` > **Marketplaces** > `kagayoi-grok` (off by d
 
 ## Commands
 
-Claude Code exposes `/grok:review`, `/grok:adversarial-review`, `/grok:audit`, `/grok:imagine`, `/grok:video`, `/grok:rescue`, `/grok:x`, and `/grok:setup`. In Codex, select the matching `grok:source-command-<name>` skill. Review, audit, and X search are read-only; rescue can request edits. Run `/grok:setup` when installation or authentication fails.
+Claude Code exposes `/grok:review`, `/grok:adversarial-review`, `/grok:audit`, `/grok:imagine`, `/grok:video`, `/grok:rescue`, `/grok:x`, and `/grok:setup`. In Codex, select the matching `grok:source-command-<name>` skill. Review, audit, and X search are read-only; rescue can request edits. Run `/grok:setup` when installation or authentication fails; it also lists the available models, the default model, and the remaining plan usage when Grok can report it.
 
 - `/grok:review --scope working-tree` reviews local changes on Windows (`auto` and `working-tree` need a complete safe snapshot and fail without one). On macOS/Linux use `--scope branch` or `--base <ref>` for committed changes; uncommitted changes are excluded from the diff.
-- `/grok:audit authentication` focuses a whole-repository audit. `/grok:rescue <task>` delegates a task. Review, adversarial review, and audit accept `--language <BCP 47 tag>`.
+- `/grok:audit authentication` focuses a whole-repository audit. `/grok:rescue <task>` delegates a task. Review, adversarial review, and audit accept `--language <BCP 47 tag>` and `--effort <low|medium|high>`.
 - `/grok:imagine <description>` copies the generated image into `grok-imagine/` in the workspace, or into `--output <path>` inside it. With `grok login` it uses the subscription's shared weekly usage pool. When `XAI_API_KEY` is set, it stops until `--allow-api-billing` is passed: API images are billed at xAI rates (from $0.04/img for `grok-imagine-image-2.0`).
   - Reference images: `--image <path>` (repeatable) passes a PNG, JPEG, or WebP file to edit or use as a reference. The file can be outside the repository and is not changed. An edit of a single image keeps that image's aspect ratio.
   - Image models: `--image-model <id>` (`GROK_PLUGIN_IMAGE_MODEL`) and, for edits, `--image-edit-model <id>` (`GROK_PLUGIN_IMAGE_EDIT_MODEL`). The default is `grok-imagine-image-2.0` unless you set `GROK_IMAGE_GEN_MODEL_OVERRIDE` / `GROK_IMAGE_EDIT_MODEL_OVERRIDE` yourself. Pass `auto` to let Grok choose. `--effort` sets chat reasoning depth, not image quality.

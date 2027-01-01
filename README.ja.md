@@ -30,10 +30,10 @@ codex plugin add grok@kagayoi-grok
 
 ## コマンド
 
-Claude Code では `/grok:review`、`/grok:adversarial-review`、`/grok:audit`、`/grok:imagine`、`/grok:video`、`/grok:rescue`、`/grok:x`、`/grok:setup` を使います。Codex では対応する `grok:source-command-<name>` スキルを選びます。レビュー・監査・X 検索は読み取り専用です。rescue は編集も依頼できます。インストールや認証に失敗したら `/grok:setup` を実行してください。
+Claude Code では `/grok:review`、`/grok:adversarial-review`、`/grok:audit`、`/grok:imagine`、`/grok:video`、`/grok:rescue`、`/grok:x`、`/grok:setup` を使います。Codex では対応する `grok:source-command-<name>` スキルを選びます。レビュー・監査・X 検索は読み取り専用です。rescue は編集も依頼できます。インストールや認証に失敗したら `/grok:setup` を実行してください。`/grok:setup` は、使えるモデルの一覧、既定のモデル、プランの残り枠（Grok が返せるとき）も表示します。
 
 - `/grok:review --scope working-tree` は Windows でローカル変更をレビューします（`auto` と `working-tree` は安全なスナップショットを完全に取得できることが条件で、取得できなければ失敗します）。macOS/Linux ではコミット済みの変更に `--scope branch` または `--base <ref>` を使います。未コミット変更は差分に含まれません。
-- `/grok:audit authentication` はリポジトリ全体の監査を絞り込みます。`/grok:rescue <task>` はタスクを委任します。レビュー・敵対的レビュー・監査には `--language <BCP 47 tag>` を指定できます。
+- `/grok:audit authentication` はリポジトリ全体の監査を絞り込みます。`/grok:rescue <task>` はタスクを委任します。レビュー・敵対的レビュー・監査には `--language <BCP 47 tag>` と `--effort <low|medium|high>` を指定できます。
 - `/grok:imagine <description>` は生成した画像をワークスペース内の `grok-imagine/`、またはワークスペース内の `--output <path>` へコピーします。`grok login` ではサブスクリプションの共有週間利用枠を使います。`XAI_API_KEY` があるときは、`--allow-api-billing` を付けるまで停止します。API の画像は xAI の料金で課金されます（`grok-imagine-image-2.0` は $0.04/img から）。
 - `/grok:video --first-frame <path> <description>` は短い動画を 1 本（既定は 8 秒・720p）生成し、MP4 をワークスペース内の `grok-video/`、またはワークスペース内の `--output <name>` へコピーします。`--duration <1-15>`, `--resolution <480p|720p>`, `--aspect <1:1|16:9|9:16|4:3|3:4|3:2|2:3>`, `--first-frame`, `--last-frame` で指定でき、フレーム画像はワークスペース内のファイルを絶対パスで渡します。課金の扱いは `/grok:imagine` と同じで、`--allow-api-billing` も同様です。自動では作り直しません。Zero Data Retention の設定で拒否された場合は、grok の `/privacy` で変更してください。 `--first-frame` か `--last-frame` のどちらかは必須です。
 

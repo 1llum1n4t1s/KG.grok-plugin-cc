@@ -1,6 +1,6 @@
 ---
 description: Run a Grok review that challenges the implementation approach and design choices. Use only when the user, or a skill the user started, asks for a Grok adversarial review.
-argument-hint: '[--base <ref>] [--scope auto|working-tree|branch] [--language <bcp47>] [focus ...]'
+argument-hint: '[--base <ref>] [--scope auto|working-tree|branch] [--language <bcp47>] [--effort low|medium|high] [focus ...]'
 allowed-tools: Read, Glob, Grep, Bash(bun:*), Bash(git:*)
 ---
 
@@ -21,7 +21,7 @@ Execution rules:
 - A `--wait` flag before the focus has no effect and may be forwarded; inside focus it is literal text.
 
 Argument handling:
-- Known value flags are `--base`, `--scope`, `--model`, `--cwd`, `--language` (aliases `-m` for model and `-C` for cwd); boolean flags are `--json`, `--wait`, `--background`. Preserve supported `--key=value` forms. Forward recognized options unchanged; the companion decides how they apply.
+- Known value flags are `--base`, `--scope`, `--model`, `--effort` (low, medium, or high), `--cwd`, `--language` (aliases `-m` for model and `-C` for cwd); boolean flags are `--json`, `--wait`, `--background`. Preserve supported `--key=value` forms. Forward recognized options unchanged; the companion decides how they apply.
 - While reading leading options, consume the first standalone `--` as the boundary and preserve everything after it as focus; a token needed as an option value remains a value, not a boundary. For example `--language ja -- --background` has literal focus `--background`. Never reinterpret a later `--` inside focus. Then construct the CLI argv as `flags -- <focus1argv>`.
 - Interpret only leading known options and their values. At the first unknown option or ordinary text, preserve the remainder as the original focus, including quotes, repeated spaces, leading/trailing whitespace, and newlines. Never extract flags from inside the focus. Pass known flags as distinct arguments, then `--` and the entire focus as one argument.
 - Unless the flags before the focus already contain `--language`, prepend `--language <BCP 47 tag>` for the conversation language before the focus. A `--language` inside the focus remains literal text.

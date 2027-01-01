@@ -6,7 +6,8 @@ import { t } from "./i18n.mjs";
 import { normalizeLanguageTag } from "./language.mjs";
 import { loadPromptTemplate, interpolateTemplate } from "./prompts.mjs";
 
-export const MODEL_ALIASES = { fast: "grok-4.7-build-fast", reasoning: "grok-4.20-0309-reasoning", multi: "grok-4.20-multi-agent-0309", build: "grok-build-0.1", latest: "grok-4.7" };
+// `latest` と `fast` は、モデル一覧から最新版を選ぶ指定としてセッション側（session-config.mts）が解決する。
+export const MODEL_ALIASES = { reasoning: "grok-4.20-0309-reasoning", multi: "grok-4.20-multi-agent-0309", build: "grok-build-0.1" };
 
 // 短いオプションの別名。parseArgs の aliasMap と、互換分割で既知とみなす `-C` / `-m` の
 // 両方をこの 1 つの定義から導出し、片方だけ更新される食い違いを防ぐ。
@@ -49,7 +50,15 @@ export function setupOutput(status, json, platform = process.platform) {
   const missingDetail = missingGrokDetail(status.availability);
   const failure = status.detail ?? (missingDetail ? `${status.reason} (${missingDetail})` : status.reason);
   const message = status.authenticated && !status.turnStopUnconfirmed ? t("setup.authenticated", { method: status.method }) : status.authenticated ? t("setup.incomplete") : t("setup.failed", { detail: failure });
-  const text = json ? JSON.stringify(report, null, 2) : [message, ...(status.turnStopUnconfirmed ? [t("diag.stop_unconfirmed")] : []), ...(guidance ? [guidance] : [])].join("\n");
+  const details: string[] = [];
+  if (status.authenticated && status.availableModels?.length) {
+    details.push(t("setup.models", { models: status.availableModels.join(", ") }));
+    if (status.defaultModel) details.push(t("setup.default_model", { model: status.defaultModel }));
+  }
+  if (status.authenticated && status.planUsage) {
+    details.push(status.planUsage.available ? `${t("setup.plan_usage")}\n${status.planUsage.text}` : t("setup.plan_usage_unavailable"));
+  }
+  const text = json ? JSON.stringify(report, null, 2) : [message, ...(status.turnStopUnconfirmed ? [t("diag.stop_unconfirmed")] : []), ...(guidance ? [guidance] : []), ...details].join("\n");
   return { text, failed: !status.authenticated || Boolean(status.turnStopUnconfirmed) };
 }
 

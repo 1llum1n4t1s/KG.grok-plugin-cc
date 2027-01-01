@@ -9,7 +9,7 @@ disable-model-invocation: true
 Read [the shared runtime contract](../../references/codex-runtime.md), then invoke the companion's
 `audit` subcommand. This workflow is review-only: do not fix findings or edit files.
 
-- Accept `--language <bcp47>` and optional focus text.
+- Accept `--language <bcp47>`, `--effort low|medium|high`, and optional focus text.
 - Follow the shared foreground execution contract. Before the focus, reject `--background` and accept legacy `--wait` only as a no-op; within focus preserve both literally.
 - Unless supplied, add `--language` for the conversation language before the focus text.
 - Preserve every other flag and the focus text exactly. Do not add audit criteria the user did not

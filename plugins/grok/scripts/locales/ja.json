@@ -1,5 +1,5 @@
 {
-  "cli.usage": "使い方: grok-companion.mjs <setup|review|adversarial-review|audit|task|imagine|video> [options] [prompt]\nReview: --base <ref> --scope <auto|working-tree|branch> --language <tag> --model <model> --cwd <path> --json\nレビュー範囲 auto と working-tree は Windows が必要で、安全なスナップショットを完全に取得できない場合は失敗します。\nmacOS/Linux ではコミット済みの変更に --scope branch または --base <ref> を使います。未コミット変更は比較差分に含まれませんが、周辺ファイルは作業ツリーから読み取られる場合があります。リポジトリ全体には audit を使います。\nTask: --model <model> --effort <low|medium|high> --cwd <path> --prompt-file <path> --write --json\nImagine: --model <model> --effort <low|medium|high> --cwd <path> --prompt-file <path> --output <path> --aspect <ratio> --image <path> --image-model <id> --image-edit-model <id> --allow-api-billing --json\nVideo: --model <model> --effort <low|medium|high> --cwd <path> --prompt-file <path> --output <path> --duration <1-15> --resolution <480p|720p> --aspect <1:1|16:9|9:16|4:3|3:4|3:2|2:3> --first-frame <path> and/or --last-frame <path> --allow-api-billing --json\n各コマンドは新しい Grok セッションを前景で実行します。再開には Grok 自身の resume コマンドを使ってください。",
+  "cli.usage": "使い方: grok-companion.mjs <setup|review|adversarial-review|audit|task|imagine|video> [options] [prompt]\nReview: --base <ref> --scope <auto|working-tree|branch> --language <tag> --model <model> --effort <low|medium|high> --cwd <path> --json\nレビュー範囲 auto と working-tree は Windows が必要で、安全なスナップショットを完全に取得できない場合は失敗します。\nmacOS/Linux ではコミット済みの変更に --scope branch または --base <ref> を使います。未コミット変更は比較差分に含まれませんが、周辺ファイルは作業ツリーから読み取られる場合があります。リポジトリ全体には audit を使います。\nTask: --model <model> --effort <low|medium|high> --cwd <path> --prompt-file <path> --write --json\nImagine: --model <model> --effort <low|medium|high> --cwd <path> --prompt-file <path> --output <path> --aspect <ratio> --image <path> --image-model <id> --image-edit-model <id> --allow-api-billing --json\nVideo: --model <model> --effort <low|medium|high> --cwd <path> --prompt-file <path> --output <path> --duration <1-15> --resolution <480p|720p> --aspect <1:1|16:9|9:16|4:3|3:4|3:2|2:3> --first-frame <path> and/or --last-frame <path> --allow-api-billing --json\n各コマンドは新しい Grok セッションを前景で実行します。再開には Grok 自身の resume コマンドを使ってください。",
   "cli.disabled": "{name} は利用できなくなりました。再開やセッション管理には Grok 自身のコマンドを使ってください。",
   "cli.unknown_command": "不明なコマンドです: {command}",
   "cli.unknown_setup_argument": "不明な setup 引数です: {argument}",
@@ -12,6 +12,10 @@
   "setup.authenticated": "Grok は認証済みです（{method}）。",
   "setup.incomplete": "Grok のセットアップ確認が完了していません。",
   "setup.failed": "Grok のセットアップ確認に失敗しました: {detail}。",
+  "setup.models": "使えるモデル: {models}",
+  "setup.default_model": "このプラグインが既定で使うモデル: {model}",
+  "setup.plan_usage": "プランの残り枠（`grok usage` の出力）:",
+  "setup.plan_usage_unavailable": "プランの残り枠はここでは取得できません。grok を起動して /usage で確認できます。",
   "diag.rpc_error": "Grok session/prompt の RPC エラーコード: {code}",
   "diag.usage_exhausted": "Grok の利用枠が不足しています（HTTP 402）。利用枠の回復後に再実行してください。",
   "diag.auth_rejected": "`grok login` でサインインし直してください。XAI_API_KEY を使っている場合はキーを確認してください。それでも続くときは xAI 側の一時的な障害の可能性があるため、時間をおいて再実行してください。",

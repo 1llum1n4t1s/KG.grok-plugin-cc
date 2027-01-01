@@ -30,10 +30,10 @@ codex plugin add grok@kagayoi-grok
 
 ## 명령어
 
-Claude Code는 `/grok:review`, `/grok:adversarial-review`, `/grok:audit`, `/grok:imagine`, `/grok:video`, `/grok:rescue`, `/grok:x`, `/grok:setup`을 제공합니다. Codex에서는 해당하는 `grok:source-command-<name>` skill을 선택하십시오. 리뷰, 감사, X 검색은 읽기 전용이며, rescue는 편집을 요청할 수 있습니다. 설치 또는 인증에 실패하면 `/grok:setup`을 실행하십시오.
+Claude Code는 `/grok:review`, `/grok:adversarial-review`, `/grok:audit`, `/grok:imagine`, `/grok:video`, `/grok:rescue`, `/grok:x`, `/grok:setup`을 제공합니다. Codex에서는 해당하는 `grok:source-command-<name>` skill을 선택하십시오. 리뷰, 감사, X 검색은 읽기 전용이며, rescue는 편집을 요청할 수 있습니다. 설치 또는 인증에 실패하면 `/grok:setup`을 실행하십시오. `/grok:setup`은 사용 가능한 모델, 기본 모델, 그리고 Grok이 알려 줄 수 있는 경우 요금제의 남은 사용량도 표시합니다.
 
 - `/grok:review --scope working-tree`는 Windows에서 로컬 변경 사항을 리뷰합니다(`auto`와 `working-tree`는 완전하고 안전한 스냅샷이 필요하며, 없으면 실패합니다). macOS/Linux에서는 커밋된 변경 사항에 `--scope branch` 또는 `--base <ref>`를 사용하십시오. 커밋되지 않은 변경 사항은 diff에서 제외됩니다.
-- `/grok:audit authentication`은 저장소 전체 감사의 초점을 좁힙니다. `/grok:rescue <task>`는 작업을 위임합니다. 리뷰, 적대적 리뷰, 감사는 `--language <BCP 47 tag>`를 받습니다.
+- `/grok:audit authentication`은 저장소 전체 감사의 초점을 좁힙니다. `/grok:rescue <task>`는 작업을 위임합니다. 리뷰, 적대적 리뷰, 감사는 `--language <BCP 47 tag>`와 `--effort <low|medium|high>`를 받습니다.
 - `/grok:imagine <description>`은 생성된 이미지를 워크스페이스의 `grok-imagine/` 또는 워크스페이스 내부의 `--output <path>`로 복사합니다. `grok login`을 사용하면 구독의 공유 주간 사용량 풀을 사용합니다. `XAI_API_KEY`가 설정되어 있으면 `--allow-api-billing`을 전달할 때까지 중단됩니다. API 이미지는 xAI 요금으로 청구됩니다(`grok-imagine-image-2.0`은 이미지당 $0.04부터).
 - `/grok:video --first-frame <path> <description>`는 짧은 동영상 1개(기본 8초, 720p)를 생성해 MP4를 작업 공간의 `grok-video/` 또는 작업 공간 안의 `--output <name>`에 복사합니다. `--duration <1-15>`, `--resolution <480p|720p>`, `--aspect <1:1|16:9|9:16|4:3|3:4|3:2|2:3>`, `--first-frame`, `--last-frame`로 설정하며, 프레임 이미지는 작업 공간 안 파일의 절대 경로입니다. 과금 방식은 `--allow-api-billing`을 포함해 `/grok:imagine`과 같습니다. 자동으로 다시 생성하지 않습니다. Zero Data Retention 설정 때문에 거부되면 grok에서 `/privacy`로 변경하세요. `--first-frame`과 `--last-frame` 중 하나는 필수입니다.
 

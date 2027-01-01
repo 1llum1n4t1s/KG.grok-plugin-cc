@@ -49,6 +49,7 @@ const DIFF_PROPERTIES: Record<string, Property> = {
   scope: { type: "string", enum: ["auto", "working-tree", "branch"], description: "What to compare. auto and working-tree need Windows; on macOS and Linux use branch or base. Default: auto." },
   base: { type: "string", description: "Git ref to compare the current branch against. Reviews committed changes only." },
   model: MODEL,
+  effort: EFFORT,
   focus: FOCUS
 };
 
@@ -57,7 +58,7 @@ export const TOOLS: Tool[] = [
     description: `Run a read-only Grok code review of local git changes. ${USAGE_NOTE}` },
   { name: "adversarial_review", title: "Grok adversarial review", properties: DIFF_PROPERTIES, required: ["cwd", "language"],
     description: `Run a read-only Grok review that challenges the approach, design choices, and assumptions of local git changes. ${USAGE_NOTE}` },
-  { name: "audit", title: "Grok codebase audit", properties: { cwd: CWD, language: LANGUAGE, model: MODEL, focus: FOCUS }, required: ["cwd", "language"],
+  { name: "audit", title: "Grok codebase audit", properties: { cwd: CWD, language: LANGUAGE, model: MODEL, effort: EFFORT, focus: FOCUS }, required: ["cwd", "language"],
     description: `Run a read-only Grok audit of the whole existing codebase, ignoring the current diff. ${USAGE_NOTE}` },
   { name: "x_search", title: "Search X with Grok", required: ["cwd", "language", "query"],
     properties: { cwd: CWD, language: LANGUAGE, query: { type: "string", description: "What to look for on X, in the user's own words." }, model: MODEL, effort: EFFORT },
@@ -86,7 +87,7 @@ export const TOOLS: Tool[] = [
       allow_api_billing: BILLING },
     description: `Generate one short MP4 with Grok from a frame image and save it inside cwd; the saved path is in videos[].saved. Never run it again on your own after a failure or timeout. If the error is video-zdr-blocked, tell the user to change it with /privacy in grok. ${MEDIA_NOTE} ${USAGE_NOTE}` },
   { name: "setup", title: "Check Grok setup", properties: { cwd: CWD }, required: ["cwd"],
-    description: "Check that Grok Build is installed and signed in. Use when the user, or a skill the user started, asks, or when another tool here reports a setup problem. It does not install or sign in." }
+    description: "Check that Grok Build is installed and signed in, and show the available models, the default model, and the remaining plan usage when Grok can report it. Use when the user, or a skill the user started, asks, or when another tool here reports a setup problem. It does not install or sign in." }
 ];
 
 /** 引数を検証する。問題があれば、呼び出し側が直せる説明を投げる。 */
@@ -154,7 +155,7 @@ export function buildCompanionCall(root: string, tool: Tool, value: unknown): Co
     return { args: ["task", ...flags(["model", "effort"])], cwd: args.cwd, input };
   }
   return {
-    args: [tool.name.replaceAll("_", "-"), "--language", language, ...flags(["scope", "base", "model"]), ...(args.focus?.trim() ? ["--", args.focus] : [])],
+    args: [tool.name.replaceAll("_", "-"), "--language", language, ...flags(["scope", "base", "model", "effort"]), ...(args.focus?.trim() ? ["--", args.focus] : [])],
     cwd: args.cwd, input: ""
   };
 }

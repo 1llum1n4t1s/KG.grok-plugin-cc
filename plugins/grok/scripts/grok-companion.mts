@@ -17,7 +17,7 @@ const root = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const usage = () => t("cli.usage");
 const parse = parseCompanionArgs;
 const model = resolveModel;
-// task / imagine / video 共通の入力検査。呼ぶ順序（無効フラグ → cwd → effort → プロンプト）は挙動なので保つ。
+// レビュー系 / task / imagine / video 共通の入力検査。呼ぶ順序（無効フラグ → cwd → effort → プロンプト）は挙動なので保つ。
 function assertEffort(options) {
   if (options.effort && !["low", "medium", "high"].includes(options.effort)) throw new Error(t("cli.unsupported_effort"));
 }
@@ -78,17 +78,18 @@ async function main() {
     return;
   }
   if (["review", "adversarial-review", "audit"].includes(command)) {
-    const { options, positionals, help } = parse(argv, ["base", "scope", "model", "cwd", "language"], ["json", "background", "wait"]);
+    const { options, positionals, help } = parse(argv, ["base", "scope", "model", "effort", "cwd", "language"], ["json", "background", "wait"]);
     if (help) { console.log(usage()); return; }
     if (options.background) disabled("--background");
     const cwd = path.resolve(options.cwd ?? process.cwd());
+    assertEffort(options);
     const focus = positionals.join(" ");
     const target = resolveReviewTarget(cwd, { base: options.base, scope: command === "audit" ? "repo" : options.scope });
     const context = collectReviewContext(cwd, target);
     // プロンプトは AI 向け（英語固定）、reviewLabel は利用者向けの見出し（表示言語）。
     const reviewLabel = t(reviewKind(command).labelKey);
     const prompt = buildReviewPrompt(root, command, { focus, language: options.language, target, context });
-    const result = await runGrokReview(context.repoRoot, { instructions: prompt, model: model(options.model), outputSchema: readOutputSchema(path.join(root, "schemas", "review-output.schema.json")) });
+    const result = await runGrokReview(context.repoRoot, { instructions: prompt, model: model(options.model), effort: options.effort, onProgress: effortNoticeReporter(options.json), outputSchema: readOutputSchema(path.join(root, "schemas", "review-output.schema.json")) });
 
     const parsed: ReturnType<typeof parseStructuredOutput> & { permissionDenials?: string[] } = parseStructuredOutput(result.reviewText, { status: result.status, stopReason: result.stopReason, error: result.error?.message ?? null, failureMessage: result.error?.message ?? result.stderr });
     if (!parsed.parseError) parsed.parseError = validateReviewResultShape(parsed.parsed);

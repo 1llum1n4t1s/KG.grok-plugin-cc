@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- When no model is given, and for the `latest` and `fast` aliases, the plugin now picks the newest version among the models the session offers, so a new Grok version is used without a plugin update. An explicit model ID is still used exactly as given.
+- `setup` now lists the available models, the model used by default, and the remaining plan usage when Grok can report it.
+- `review`, `adversarial-review`, and `audit` now accept `--effort low|medium|high`, also as the `effort` argument of the MCP tools.
+
 ## 1.2.9
 
 - `setup` no longer reports "authenticated" when the Grok sign-in has expired.

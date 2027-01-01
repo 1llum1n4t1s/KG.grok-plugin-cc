@@ -1,5 +1,5 @@
 import type { AcpClientOptions, AcpNotification, SessionUpdate, SessionUpdateNotification, StopReason } from "./acp-protocol.js";
-import { emitProgress, startSession, type ProgressReporter } from "./session-config.mjs";
+import { emitProgress, NEWEST_DEFAULT, selectDefaultModel, startSession, type ProgressReporter } from "./session-config.mjs";
 export { EFFORT_NOT_APPLIED } from "./session-config.mjs";
 import { runAndClose } from "./owned-client.mjs";
 import { STOP_REQUEST_EVENT } from "./stop-request.mjs";
@@ -11,7 +11,6 @@ interface GrokOptions {
   instructions?: string;
   mcpServers?: unknown[];
   model?: string;
-  defaultModels?: string[];
   onProgress?: ProgressReporter;
   onUpdate?: (update: SessionUpdate) => void;
   /** Grok がサインインを拒否され続け、応答を待っても進まないと判断したときに 1 度だけ呼ぶ。 */
@@ -53,6 +52,7 @@ interface TurnCollectorState {
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { stripVTControlCharacters } from "node:util";
 
 import { readJsonFile } from "./fs.mjs";
 import { READ_ONLY_GIT_GLOBAL_ARGS } from "./git.mjs";
@@ -75,14 +75,13 @@ import { shortenText } from "./text.mjs";
 
 
 /**
- * 明示指定が無いときの既定モデルの候補。先頭から順に、モデル一覧にある最初のものを使う。
- * fast 版が無い環境（4.6 など）では、バージョン名の決め打ちではなく一覧の有無で次の候補へ落ちる。
+ * 明示指定が無いときの既定モデル。モデル一覧にある最新版を選び、同じ版に fast 版があればそれを使う。
  *
  * API キー認証だと `session/new` の既定が `grok-4.20-0309-non-reasoning` になり、
  * 推論なしモデルではレビュー品質が落ちるため、推論可能なモデルを明示的に指す。
  * 環境変数 GROK_PLUGIN_MODEL で上書きできる。
  */
-const DEFAULT_MODEL_CANDIDATES = ["grok-4.7-build-fast", "grok-4.7"];
+const DEFAULT_MODEL = NEWEST_DEFAULT;
 
 /**
  * ツール名だけで書き込みと判定できるもの。
@@ -512,6 +511,29 @@ function isSignInExpired(cwd, bin, env) {
   return /^\s*You are not authenticated\b/im.test(`${result.stdout}\n${result.stderr}`);
 }
 
+const PLAN_USAGE_MAX_LINES = 40;
+const PLAN_USAGE_MAX_CHARS = 2000;
+
+/**
+ * `grok usage` でプランの残り枠を取る。出力の形式は決まっていないので解釈せず、
+ * 端末制御文字を除き、行数と文字数を切り詰めてそのまま返す。取れなくても setup の判定は変えない。
+ */
+function readPlanUsage(cwd, bin, env): { available: boolean; text: string | null } {
+  const result = runCommand(bin, ["usage"], { cwd, env, shell: process.platform === "win32", timeout: 20000 });
+  // runCommand はシグナル終了の status を 0 にするため、error と signal も見る。
+  const succeeded = result.status === 0 && !result.error && !result.signal;
+  const text = succeeded
+    ? stripVTControlCharacters(result.stdout)
+      .replace(/\r\n?/g, "\n")
+      .replace(/(?![\n\t])[\p{Cc}\p{Cf}]/gu, "")
+      .split("\n").map((line) => line.trimEnd()).join("\n")
+      .replace(/^\n+|\n+$/g, "")
+      .split("\n").slice(0, PLAN_USAGE_MAX_LINES).join("\n")
+      .slice(0, PLAN_USAGE_MAX_CHARS)
+    : "";
+  return text ? { available: true, text } : { available: false, text: null };
+}
+
 export async function getGrokAuthStatus(cwd, options: GrokOptions = {}) {
   const env = options.env ?? process.env;
   const availability = getGrokAvailability(cwd, env);
@@ -536,11 +558,15 @@ export async function getGrokAuthStatus(cwd, options: GrokOptions = {}) {
           if (!usingApiKey && isSignInExpired(cwd, availability.bin, env)) {
             return { authenticated: false, reason: "sign-in-rejected", detail: t("err.auth_rejected"), availability };
           }
+          const currentModelId = session.models?.currentModelId ?? null;
+          const availableModels: string[] = session.models?.availableModels?.map((model) => model.modelId) ?? [];
           return {
             authenticated: true,
             method: usingApiKey ? "api-key" : "browser-login",
-            currentModelId: session.models?.currentModelId ?? null,
-            availableModels: session.models?.availableModels?.map((model) => model.modelId) ?? [],
+            currentModelId,
+            availableModels,
+            defaultModel: availableModels.length ? selectDefaultModel(availableModels, currentModelId, resolveRunModel({}, env)) : null,
+            planUsage: readPlanUsage(cwd, availability.bin, env),
             agentVersion: client.initializeResult?._meta?.agentVersion ?? null,
             availability
           };
@@ -579,15 +605,15 @@ function requireGrokAvailability(cwd, env) {
 
 /**
  * 明示指定、環境変数 GROK_PLUGIN_MODEL の順で要求モデルを決める。どちらも無ければ null で、
- * その場合は startSession が既定の候補（DEFAULT_MODEL_CANDIDATES）から選ぶ。
+ * その場合は startSession が既定（DEFAULT_MODEL）で最新版を選ぶ。
  */
 function resolveRunModel(options: GrokOptions, env: NodeJS.ProcessEnv): string | null {
   return options.model ?? env.GROK_PLUGIN_MODEL ?? null;
 }
 
-/** 報告用のモデル名。実効値が取れなければ要求値、それも無ければ既定の最後の候補。 */
+/** 報告用のモデル名。実効値が取れなければ要求値、それも無ければ null。 */
 function reportedModel(session, requested: string | null) {
-  return session.effectiveModel ?? requested ?? DEFAULT_MODEL_CANDIDATES[DEFAULT_MODEL_CANDIDATES.length - 1];
+  return session.effectiveModel ?? requested;
 }
 
 /**
@@ -638,7 +664,7 @@ function prepareRun(cwd, options: GrokOptions, requirePrompt = false) {
 /** セッションを開始して準備完了を通知する。外部 MCP は呼ばせない（Grok は既定でグローバル MCP 設定を拾い、余計なトークンを使うため）。 */
 async function openSession(client, cwd, options: GrokOptions, model, label: "review" | "task" | "imagine" | "video", effort) {
   emitProgress(options.onProgress, `Starting Grok ${label} session.`, "starting");
-  const session = await startSession(client, cwd, { model, defaultModels: DEFAULT_MODEL_CANDIDATES, effort, onProgress: options.onProgress, mcpServers: [] });
+  const session = await startSession(client, cwd, { model, defaultModel: DEFAULT_MODEL, effort, onProgress: options.onProgress, mcpServers: [] });
   const sessionId = session.sessionId;
   emitProgress(options.onProgress, `Session ready (${sessionId}).`, "starting", { sessionId });
   return { session, sessionId };
@@ -658,8 +684,7 @@ export async function runGrokReview(cwd, options: GrokOptions = {}) {
   return withGrok(
     cwd,
     async (client) => {
-      // review は effort を渡さない。
-      const { session, sessionId } = await openSession(client, cwd, options, model, "review", undefined);
+      const { session, sessionId } = await openSession(client, cwd, options, model, "review", options.effort);
 
       const promptText = buildReviewPrompt(options);
       const promptOptions = { onProgress: options.onProgress };

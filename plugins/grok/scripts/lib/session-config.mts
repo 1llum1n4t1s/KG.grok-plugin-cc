@@ -11,7 +11,7 @@ export interface SessionOptions {
   effort?: string;
   mcpServers?: unknown[];
   model?: string;
-  defaultModels?: string[];
+  defaultModel?: string;
   onProgress?: ProgressReporter;
 }
 
@@ -106,6 +106,40 @@ async function loadConfigOptionsAfterModelSwitch(client, response, options, cwd)
 }
 
 /**
+ * 一覧から版が最も新しいものを選ぶ指定。既定の `newest` は同じ版に fast 版があればそれを優先し、
+ * 別名 `latest` は通常版、`fast` は fast 版だけを対象にする。
+ * 値は一覧が空・不明のときに直接要求する ID。
+ */
+export const NEWEST_DEFAULT = "newest";
+const NEWEST_FALLBACKS = new Map([[NEWEST_DEFAULT, "grok-4.7"], ["latest", "grok-4.7"], ["fast", "grok-4.7-build-fast"]]);
+
+/**
+ * 版番号だけの ID と、その fast 版だけを対象にする。
+ * 日付や用途の付いた ID（推論なし・マルチエージェントなど）は自動で選ばない。
+ */
+const VERSIONED_MODEL = /^grok-(\d+(?:\.\d+)?)(-build-fast)?$/;
+
+/** 対象が一覧に無ければ null。版は小数として比べる（grok-4.20 は 4.2 の系列で、4.7 より古い）。 */
+export function pickNewestModel(available: string[], selector: string): string | null {
+  const candidates = available.flatMap((id) => {
+    const match = VERSIONED_MODEL.exec(id);
+    return match ? [{ id, version: Number(match[1]), fast: Boolean(match[2]) }] : [];
+  }).filter(({ fast }) => selector === NEWEST_DEFAULT || fast === (selector === "fast"));
+  candidates.sort((a, b) => b.version - a.version || Number(b.fast) - Number(a.fast));
+  return candidates[0]?.id ?? null;
+}
+
+/**
+ * 実行時にモデルを指定しなかった場合に使われるモデル（setup の表示用）。
+ * `requested` は環境変数の指定で、判定は applyRequestedModel と同じ。
+ */
+export function selectDefaultModel(available: string[], current: string | null, requested: string | null = null): string | null {
+  const wanted = requested ?? NEWEST_DEFAULT;
+  if (NEWEST_FALLBACKS.has(wanted)) return pickNewestModel(available, wanted) ?? current;
+  return available.includes(wanted) ? wanted : current;
+}
+
+/**
  * 要求されたモデルへ差し替え、実効モデルと切替え後の configOptions を返す。
  *
  * `session/new` の既定モデルは認証方式によって変わる（API キーだと
@@ -113,29 +147,28 @@ async function loadConfigOptionsAfterModelSwitch(client, response, options, cwd)
  * ACP v1 は `session/set_model` を廃止して `session/set_config_option` へ
  * 統合したので、旧 RPC を先に試し method not found のときだけ新経路へ落ちる。
  *
- * 明示指定（options.model）はそのまま尊重する。指定が無いときだけ
- * options.defaultModels を順に見て、一覧にある最初のものを使う。
+ * 明示指定（options.model）の ID はそのまま尊重する。指定が無いときだけ options.defaultModel を使う。
+ * どちらも `newest`・`latest`・`fast` なら、一覧から最新版を選ぶ（pickNewestModel）。
  * 推論深度の判定に使えるよう、切替え後の configOptions を併せて返す。
  */
 export async function applyRequestedModel(client, response, options, cwd) {
-  const explicit = options.model ?? null;
   const current = response.models?.currentModelId ?? null;
   const originalConfigOptions = response.configOptions;
   const unchanged = { model: current, configOptions: originalConfigOptions };
 
   const available = response.models?.availableModels?.map((model) => model.modelId) ?? [];
-  let requested = explicit;
+  let requested: string | null = options.model ?? options.defaultModel ?? null;
   if (!requested) {
-    const candidates: string[] = options.defaultModels ?? [];
-    if (!candidates.length) {
-      return unchanged;
-    }
-    // 一覧が空・不明のときは従来どおり最後の候補（最上位の非 fast）を直接要求する。
-    requested = available.length ? candidates.find((id) => available.includes(id)) ?? null : candidates[candidates.length - 1];
+    return unchanged;
+  }
+  const fallback = NEWEST_FALLBACKS.get(requested);
+  if (fallback) {
+    const selector = requested;
+    requested = available.length ? pickNewestModel(available, selector) : fallback;
     if (!requested) {
       emitProgress(
         options.onProgress,
-        `None of ${candidates.join(", ")} is available; staying on ${current ?? "the session default"}.`,
+        `No model matches "${selector}"; staying on ${current ?? "the session default"}.`,
         "starting"
       );
       return unchanged;

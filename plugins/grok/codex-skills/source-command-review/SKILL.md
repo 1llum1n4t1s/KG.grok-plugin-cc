@@ -9,7 +9,7 @@ disable-model-invocation: true
 Read [the shared runtime contract](../../references/codex-runtime.md), then invoke the companion's
 `review` subcommand. This workflow is review-only: do not fix findings or edit files.
 
-- Accept `--base <ref>`, `--scope auto|working-tree|branch`, `--language <bcp47>`, and optional focus text.
+- Accept `--base <ref>`, `--scope auto|working-tree|branch`, `--language <bcp47>`, `--effort low|medium|high`, and optional focus text.
 - `auto` and `working-tree` require Windows and fail if a complete safe snapshot cannot be collected. On macOS/Linux, explicitly use `--scope branch` or `--base <ref>` to review committed changes; uncommitted changes are excluded from the comparison diff, but surrounding files may still be read from the working tree. Use `grok:source-command-audit` for a whole-repository review on any platform.
 - Follow the shared foreground execution contract. Before the focus, reject `--background` and accept legacy `--wait` only as a no-op; within focus preserve both literally.
 - Unless supplied, add `--language` for the conversation language before the focus text.

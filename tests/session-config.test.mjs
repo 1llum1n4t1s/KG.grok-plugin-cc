@@ -4,13 +4,12 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { applyRequestedEffort, applyRequestedModel, applySessionConfigOption, collectConfigValueIds } from "../plugins/grok/scripts/lib/session-config.mjs";
+import { applyRequestedEffort, applyRequestedModel, applySessionConfigOption, collectConfigValueIds, NEWEST_DEFAULT, pickNewestModel } from "../plugins/grok/scripts/lib/session-config.mjs";
 process.env.GROK_PLUGIN_LANGUAGE = "en";
 const FAST = "grok-4.7-build-fast";
-const DEFAULTS = [FAST, "grok-4.7"];
 const WITH_FAST = ["grok-fake-nonreasoning", "grok-4.7", FAST, "grok-4.6"];
 const WITHOUT_FAST = ["grok-fake-nonreasoning", "grok-4.6", "grok-4.7"];
-const ONLY_46 = ["grok-fake-nonreasoning", "grok-4.6"];
+const NO_VERSIONED = ["grok-fake-nonreasoning", "grok-4.20-0309-reasoning"];
 /** method ごとの応答を表で渡す。無い method は method not found（rpcCode -32601）で失敗する。 */
 function fakeClient(handlers = {}) {
     const requests = [];
@@ -117,49 +116,70 @@ describe("applySessionConfigOption", () => {
         await assert.rejects(applySessionConfigOption(client, "s1", effortOption(["high"]), "high"), /boom/);
     });
 });
+describe("pickNewestModel", () => {
+    const MIXED = ["grok-4.7", FAST, "grok-5", "grok-4.20", "grok-4.20-0309-reasoning", "grok-build-0.1", "grok-6-preview"];
+    const cases = [
+        ["a newer version wins over an older fast variant", MIXED, NEWEST_DEFAULT, "grok-5"],
+        ["the fast variant wins within the same version", [...MIXED, "grok-5-build-fast"], NEWEST_DEFAULT, "grok-5-build-fast"],
+        ["latest ignores fast variants", ["grok-4.7", "grok-5-build-fast"], "latest", "grok-4.7"],
+        ["fast takes only fast variants", MIXED, "fast", FAST],
+        ["4.20 is older than 4.7", ["grok-4.20", "grok-4.7"], "latest", "grok-4.7"],
+        ["fast without a fast variant gives nothing", ["grok-5"], "fast", null],
+        ["dated and special models are never picked", ["grok-4.20-0309-reasoning", "grok-build-0.1"], NEWEST_DEFAULT, null]
+    ];
+    for (const [name, available, selector, expected] of cases) {
+        it(name, () => assert.equal(pickNewestModel(available, selector), expected));
+    }
+});
 describe("applyRequestedModel", () => {
     const run = (client, response, options) => applyRequestedModel(client, response, options, "/work");
-    it("picks the first default candidate that is offered", async () => {
+    it("picks the fast variant of the newest version by default", async () => {
         const client = fakeClient({ "session/set_model": {} });
-        const result = await run(client, sessionResponse(WITH_FAST), { defaultModels: DEFAULTS });
+        const result = await run(client, sessionResponse(WITH_FAST), { defaultModel: NEWEST_DEFAULT });
         assert.equal(result.model, FAST);
         assert.deepEqual(client.requests[0], { method: "session/set_model", params: { sessionId: "s1", modelId: FAST } });
     });
-    it("falls back to the next candidate when there is no fast variant", async () => {
+    it("uses the plain newest version when there is no fast variant", async () => {
         const client = fakeClient({ "session/set_model": {} });
-        const result = await run(client, sessionResponse(WITHOUT_FAST), { defaultModels: DEFAULTS });
+        const result = await run(client, sessionResponse(WITHOUT_FAST), { defaultModel: NEWEST_DEFAULT });
         assert.equal(result.model, "grok-4.7");
     });
-    it("requests the last candidate when the model list is empty", async () => {
+    it("requests the fallback model when the model list is empty", async () => {
         const client = fakeClient({ "session/set_model": {} });
-        const result = await run(client, sessionResponse([]), { defaultModels: DEFAULTS });
+        const result = await run(client, sessionResponse([]), { defaultModel: NEWEST_DEFAULT });
         assert.equal(result.model, "grok-4.7");
     });
-    it("stays on the session default and says so when no candidate is offered", async () => {
+    it("stays on the session default and says so when no versioned model is offered", async () => {
         const client = fakeClient();
         const progress = recorder();
-        const result = await run(client, sessionResponse(ONLY_46), { defaultModels: DEFAULTS, onProgress: progress.onProgress });
+        const result = await run(client, sessionResponse(NO_VERSIONED), { defaultModel: NEWEST_DEFAULT, onProgress: progress.onProgress });
         assert.equal(result.model, "grok-fake-nonreasoning");
         assert.deepEqual(client.requests, []);
-        assert.deepEqual(progress.messages, ["None of grok-4.7-build-fast, grok-4.7 is available; staying on grok-fake-nonreasoning."]);
+        assert.deepEqual(progress.messages, ['No model matches "newest"; staying on grok-fake-nonreasoning.']);
     });
-    it("keeps the session default without candidates or an explicit model", async () => {
+    it("keeps the session default without a default or an explicit model", async () => {
         const client = fakeClient();
         const response = sessionResponse(WITH_FAST, [effortOption(["high"])]);
         const result = await run(client, response, {});
         assert.deepEqual(result, { model: "grok-fake-nonreasoning", configOptions: response.configOptions });
         assert.deepEqual(client.requests, []);
     });
-    it("an explicit model wins over the default candidates", async () => {
+    for (const [alias, expected] of [["latest", "grok-4.7"], ["fast", FAST]]) {
+        it(`requests the fallback of ${alias} when the model list is empty`, async () => {
+            const client = fakeClient({ "session/set_model": {} });
+            assert.equal((await run(client, sessionResponse([]), { model: alias })).model, expected);
+        });
+    }
+    it("an explicit model wins over the default", async () => {
         const client = fakeClient({ "session/set_model": {} });
-        const result = await run(client, sessionResponse(WITH_FAST), { model: "grok-4.6", defaultModels: DEFAULTS });
+        const result = await run(client, sessionResponse(WITH_FAST), { model: "grok-4.6", defaultModel: NEWEST_DEFAULT });
         assert.equal(result.model, "grok-4.6");
         assert.equal(client.requests[0].params.modelId, "grok-4.6");
     });
-    it("an unavailable explicit model is not replaced by a candidate", async () => {
+    it("an unavailable explicit model is not replaced by the default", async () => {
         const client = fakeClient();
         const progress = recorder();
-        const result = await run(client, sessionResponse(WITH_FAST), { model: "grok-9", defaultModels: DEFAULTS, onProgress: progress.onProgress });
+        const result = await run(client, sessionResponse(WITH_FAST), { model: "grok-9", defaultModel: NEWEST_DEFAULT, onProgress: progress.onProgress });
         assert.equal(result.model, "grok-fake-nonreasoning");
         assert.deepEqual(client.requests, []);
         assert.deepEqual(progress.messages, ["Model grok-9 is not available; staying on grok-fake-nonreasoning."]);
@@ -178,34 +198,34 @@ describe("applyRequestedModel", () => {
     it("uses the configOptions that set_model returns", async () => {
         const returned = [effortOption(["high"])];
         const client = fakeClient({ "session/set_model": { configOptions: returned } });
-        const result = await run(client, sessionResponse(WITH_FAST), { defaultModels: DEFAULTS });
+        const result = await run(client, sessionResponse(WITH_FAST), { defaultModel: NEWEST_DEFAULT });
         assert.equal(result.configOptions, returned);
         assert.deepEqual(methods(client), ["session/set_model"]);
     });
     it("reads the options after the switch with session/load when set_model returns none", async () => {
         const loaded = [effortOption(["high"])];
         const client = fakeClient({ "session/set_model": {}, "session/load": { configOptions: loaded } });
-        const result = await run(client, sessionResponse(WITH_FAST, [effortOption(["medium"])]), { defaultModels: DEFAULTS, mcpServers: [{ name: "m" }] });
+        const result = await run(client, sessionResponse(WITH_FAST, [effortOption(["medium"])]), { defaultModel: NEWEST_DEFAULT, mcpServers: [{ name: "m" }] });
         assert.equal(result.configOptions, loaded);
         assert.deepEqual(client.requests[1], { method: "session/load", params: { sessionId: "s1", cwd: "/work", mcpServers: [{ name: "m" }] } });
     });
     it("gives no options when session/load fails after the switch", async () => {
         const client = fakeClient({ "session/set_model": {}, "session/load": () => { throw new Error("already active"); } });
-        const result = await run(client, sessionResponse(WITH_FAST, [effortOption(["high"])]), { defaultModels: DEFAULTS });
+        const result = await run(client, sessionResponse(WITH_FAST, [effortOption(["high"])]), { defaultModel: NEWEST_DEFAULT });
         assert.deepEqual(result, { model: FAST, configOptions: [] });
     });
     it("gives no options when session/load answers without configOptions", async () => {
         const client = fakeClient({ "session/set_model": {}, "session/load": {} });
-        const result = await run(client, sessionResponse(WITH_FAST, [effortOption(["high"])]), { defaultModels: DEFAULTS });
+        const result = await run(client, sessionResponse(WITH_FAST, [effortOption(["high"])]), { defaultModel: NEWEST_DEFAULT });
         assert.deepEqual(result.configOptions, []);
     });
     it("rethrows a set_model failure other than method not found", async () => {
         const client = fakeClient({ "session/set_model": () => { throw Object.assign(new Error("denied"), { rpcCode: -32000 }); } });
-        await assert.rejects(run(client, sessionResponse(WITH_FAST), { defaultModels: DEFAULTS }), /denied/);
+        await assert.rejects(run(client, sessionResponse(WITH_FAST), { defaultModel: NEWEST_DEFAULT }), /denied/);
     });
     it("rethrows a set_model failure without an rpcCode", async () => {
         const client = fakeClient({ "session/set_model": () => { throw new Error("crash"); } });
-        await assert.rejects(run(client, sessionResponse(WITH_FAST), { defaultModels: DEFAULTS }), /crash/);
+        await assert.rejects(run(client, sessionResponse(WITH_FAST), { defaultModel: NEWEST_DEFAULT }), /crash/);
     });
     describe("when set_model is not supported", () => {
         const before = [modelOption(["grok-fake-nonreasoning", FAST]), effortOption(["medium", "low"])];
@@ -213,7 +233,7 @@ describe("applyRequestedModel", () => {
             const after = [modelOption(["grok-fake-nonreasoning", FAST], FAST), effortOption(["xhigh", "high"])];
             const client = fakeClient({ "session/set_config_option": { configOptions: after } });
             const progress = recorder();
-            const result = await run(client, sessionResponse(WITH_FAST, before), { defaultModels: DEFAULTS, onProgress: progress.onProgress });
+            const result = await run(client, sessionResponse(WITH_FAST, before), { defaultModel: NEWEST_DEFAULT, onProgress: progress.onProgress });
             assert.deepEqual(methods(client), ["session/set_model", "session/set_config_option"]);
             assert.deepEqual(client.requests[1].params, { sessionId: "s1", configId: "model", value: FAST });
             assert.deepEqual(result, { model: FAST, configOptions: after });
@@ -221,13 +241,13 @@ describe("applyRequestedModel", () => {
         });
         it("keeps the original options when the response has none", async () => {
             const client = fakeClient({ "session/set_config_option": {} });
-            const result = await run(client, sessionResponse(WITH_FAST, before), { defaultModels: DEFAULTS });
+            const result = await run(client, sessionResponse(WITH_FAST, before), { defaultModel: NEWEST_DEFAULT });
             assert.deepEqual(result, { model: FAST, configOptions: before });
         });
         it("says so and stays when the build has no model selector", async () => {
             const client = fakeClient();
             const progress = recorder();
-            const result = await run(client, sessionResponse(WITH_FAST, [effortOption(["high"])]), { defaultModels: DEFAULTS, onProgress: progress.onProgress });
+            const result = await run(client, sessionResponse(WITH_FAST, [effortOption(["high"])]), { defaultModel: NEWEST_DEFAULT, onProgress: progress.onProgress });
             assert.equal(result.model, "grok-fake-nonreasoning");
             assert.deepEqual(progress.messages, ["This Grok build exposes no model selector; staying on grok-fake-nonreasoning."]);
         });

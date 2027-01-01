@@ -1,5 +1,5 @@
 {
-  "cli.usage": "用法: grok-companion.mjs <setup|review|adversarial-review|audit|task|imagine|video> [options] [prompt]\nReview: --base <ref> --scope <auto|working-tree|branch> --language <tag> --model <model> --cwd <path> --json\n审查范围 auto 和 working-tree 需要 Windows；如果无法完整收集安全的快照，将会失败。\n在 macOS/Linux 上，对已提交的更改请使用 --scope branch 或 --base <ref>；未提交的更改不包含在对比差异中，但周边文件仍可能从工作树读取。审查整个仓库请使用 audit。\nTask: --model <model> --effort <low|medium|high> --cwd <path> --prompt-file <path> --write --json\nImagine: --model <model> --effort <low|medium|high> --cwd <path> --prompt-file <path> --output <path> --aspect <ratio> --image <path> --image-model <id> --image-edit-model <id> --allow-api-billing --json\nVideo: --model <model> --effort <low|medium|high> --cwd <path> --prompt-file <path> --output <path> --duration <1-15> --resolution <480p|720p> --aspect <1:1|16:9|9:16|4:3|3:4|3:2|2:3> --first-frame <path> and/or --last-frame <path> --allow-api-billing --json\n每个命令都会在前台运行一个新的 Grok 会话。如需恢复，请使用 Grok 自带的 resume 命令。",
+  "cli.usage": "用法: grok-companion.mjs <setup|review|adversarial-review|audit|task|imagine|video> [options] [prompt]\nReview: --base <ref> --scope <auto|working-tree|branch> --language <tag> --model <model> --effort <low|medium|high> --cwd <path> --json\n审查范围 auto 和 working-tree 需要 Windows；如果无法完整收集安全的快照，将会失败。\n在 macOS/Linux 上，对已提交的更改请使用 --scope branch 或 --base <ref>；未提交的更改不包含在对比差异中，但周边文件仍可能从工作树读取。审查整个仓库请使用 audit。\nTask: --model <model> --effort <low|medium|high> --cwd <path> --prompt-file <path> --write --json\nImagine: --model <model> --effort <low|medium|high> --cwd <path> --prompt-file <path> --output <path> --aspect <ratio> --image <path> --image-model <id> --image-edit-model <id> --allow-api-billing --json\nVideo: --model <model> --effort <low|medium|high> --cwd <path> --prompt-file <path> --output <path> --duration <1-15> --resolution <480p|720p> --aspect <1:1|16:9|9:16|4:3|3:4|3:2|2:3> --first-frame <path> and/or --last-frame <path> --allow-api-billing --json\n每个命令都会在前台运行一个新的 Grok 会话。如需恢复，请使用 Grok 自带的 resume 命令。",
   "cli.disabled": "{name} 已不再支持。请使用 Grok 自带的命令来恢复或管理会话。",
   "cli.unknown_command": "未知命令：{command}",
   "cli.unknown_setup_argument": "未知的 setup 参数：{argument}",
@@ -12,6 +12,10 @@
   "setup.authenticated": "Grok 已通过认证（{method}）。",
   "setup.incomplete": "Grok 设置检查未完成。",
   "setup.failed": "Grok 设置检查失败：{detail}。",
+  "setup.models": "可用模型：{models}",
+  "setup.default_model": "此插件默认使用的模型：{model}",
+  "setup.plan_usage": "套餐剩余额度（来自 `grok usage`）：",
+  "setup.plan_usage_unavailable": "此处无法获取套餐剩余额度。启动 grok 后运行 /usage 即可查看。",
   "diag.rpc_error": "Grok session/prompt RPC 错误码：{code}",
   "diag.usage_exhausted": "Grok 的用量额度已用尽（HTTP 402）。请在额度恢复后重试。",
   "diag.auth_rejected": "请用 `grok login` 重新登录；如果使用 XAI_API_KEY，请检查该密钥。重新登录后仍然出现时，可能是 xAI 的临时故障，请稍后重试。",

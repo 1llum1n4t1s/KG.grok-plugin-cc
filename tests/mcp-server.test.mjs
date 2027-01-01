@@ -62,6 +62,10 @@ test("review arguments keep the focus as one literal argument", () => {
     const focus = "--write  \"quoted\"\n--base x ";
     assert.deepEqual(build("adversarial_review", { cwd, language: "ja", scope: "branch", base: "main", model: "grok-4.7", focus }).args, ["adversarial-review", "--language", "ja", "--scope", "branch", "--base", "main", "--model", "grok-4.7", "--", focus]);
     assert.deepEqual(build("audit", { cwd, language: "en", focus: "  " }).args, ["audit", "--language", "en"]);
+    for (const name of ["review", "adversarial_review", "audit"]) {
+        assert.deepEqual(build(name, { cwd, language: "en", effort: "low" }).args, [name.replace("_", "-"), "--language", "en", "--effort", "low"]);
+        assert.throws(() => build(name, { cwd, language: "en", effort: "xhigh" }), /effort must be one of: low, medium, high/);
+    }
     assert.deepEqual(build("setup", { cwd }), { args: ["setup"], cwd, input: "" });
 });
 test("X search stays read-only and carries the search instructions", () => {

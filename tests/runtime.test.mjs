@@ -474,6 +474,47 @@ ${result.stderr}`);
     assert.equal(plain.status, 1, plain.stderr);
     assert.match(plain.stdout, /grok login/);
 });
+test("setup shows the models, the default model, and the plan usage without interpreting it", () => {
+    const stdout = "\u001b[32mWeekly limit\u001b[0m\r\n\u001b]8;;https://example.invalid\u0007 42% left\u001b]8;;\u0007\u0008\r\n\r\n";
+    const { repo, env } = setupWorkspace({ usage: { stdout } });
+    const plain = companion(["setup"], { repo, env });
+    assert.equal(plain.status, 0, plain.stderr);
+    assert.equal(plain.stdout.trim(), [
+        "Grok is authenticated (api-key).",
+        "Available models: grok-fake-nonreasoning, grok-4.7, grok-4.6, grok-4.5",
+        "Default model used by this plugin: grok-4.7",
+        "Remaining plan usage (from `grok usage`):",
+        "Weekly limit",
+        " 42% left"
+    ].join("\n"));
+    const payload = JSON.parse(companion(["setup", "--json"], { repo, env: { ...env, GROK_PLUGIN_MODEL: "grok-4.5" } }).stdout);
+    assert.deepEqual(payload.planUsage, { available: true, text: "Weekly limit\n 42% left" });
+    assert.equal(payload.defaultModel, "grok-4.5");
+    assert.equal(payload.currentModelId, "grok-fake-nonreasoning");
+});
+test("setup stays ready when the plan usage cannot be retrieved", () => {
+    for (const usage of [undefined, { stdout: "  \n" }, { stdout: "partial", status: 1 }]) {
+        const { repo, env } = setupWorkspace({ usage });
+        const plain = companion(["setup"], { repo, env });
+        assert.equal(plain.status, 0, plain.stderr);
+        assert.match(plain.stdout, /Remaining plan usage cannot be retrieved here\..*\/usage/);
+        assert.doesNotMatch(plain.stdout, /partial|can't show/);
+    }
+    const { repo, env } = setupWorkspace({});
+    const json = companion(["setup", "--json"], { repo, env });
+    assert.equal(json.status, 0, json.stderr);
+    assert.deepEqual(JSON.parse(json.stdout).planUsage, { available: false, text: null });
+});
+test("setup does not ask for the plan usage or list models when not signed in", () => {
+    for (const scenario of [{ authError: true }, { signInExpired: true }]) {
+        const { fake, repo, env } = setupWorkspace({ ...scenario, usage: { stdout: "secret" } });
+        delete env.XAI_API_KEY;
+        const plain = companion(["setup"], { repo, env });
+        assert.equal(plain.status, 1, plain.stderr);
+        assert.doesNotMatch(plain.stdout, /secret|Available models|plan usage/);
+        assert.equal(fs.existsSync(path.join(fake.binDir, "scenario.json.usage")), false);
+    }
+});
 test("setup reports an expired sign-in even though the session opens", () => {
     const { repo, env } = setupWorkspace({ signInExpired: true });
     // 偽の API キーを外し、grok login のサインインとして動かす。
@@ -1363,13 +1404,16 @@ test("task asks for the fast variant and high reasoning effort by default", () =
     assert.deepEqual(state.models, ["grok-4.7-build-fast"]);
     assert.deepEqual(state.configs, [{ configId: "thought-level", value: "high" }]);
 });
-test("task resolves the latest alias to grok-4.7", () => {
-    const { fake, repo, env } = setupWorkspace({ replies: [{ text: "done" }] });
+test("task resolves the latest alias to the newest plain version offered", () => {
+    const { fake, repo, env } = setupWorkspace({
+        replies: [{ text: "done" }],
+        availableModels: ["grok-4.7", "grok-5", "grok-5-build-fast"]
+    });
     const result = companion(["task", "--model", "latest", "do a thing"], { repo, env });
     assert.equal(result.status, 0, `stdout:\n${result.stdout}\nstderr:\n${result.stderr}`);
-    assert.deepEqual(fake.readState().models, ["grok-4.7"]);
+    assert.deepEqual(fake.readState().models, ["grok-5"]);
 });
-test("task resolves the fast alias to grok-4.7-build-fast", () => {
+test("task resolves the fast alias to the newest fast variant offered", () => {
     const { fake, repo, env } = setupWorkspace({
         replies: [{ text: "done" }],
         availableModels: ["grok-4.7", "grok-4.7-build-fast", "grok-4.6"]
@@ -1411,6 +1455,34 @@ test("an explicit --effort that cannot be applied prints one stderr line in text
     const json = companion(["task", "--json", "--effort", "low", "do a thing"], { repo, env });
     assert.equal(json.status, 0, json.stderr);
     assert.equal(JSON.parse(json.stdout).finalMessage, "done");
+    assert.doesNotMatch(json.stderr, /effort/i);
+});
+for (const command of ["review", "adversarial-review", "audit"]) {
+    test(`${command} sends --effort to the session once, even when the JSON is repaired`, () => {
+        const workspace = setupWorkspace({ replies: [{ text: "not json" }, { text: REVIEW_JSON }], configOptions: [THOUGHT_LEVEL_OPTION] });
+        const result = reviewCompanion([command, "--json", "--effort", "low"], workspace);
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(JSON.parse(result.stdout).jsonRepaired, true);
+        const state = workspace.fake.readState();
+        assert.deepEqual(state.configs, [{ configId: "thought-level", value: "low" }]);
+        assert.equal(state.sessions, 1);
+    });
+    test(`${command} rejects an unsupported --effort before starting Grok`, () => {
+        const workspace = setupWorkspace({ replies: [{ text: REVIEW_JSON }] });
+        const result = companion([command, "--effort", "xhigh"], workspace);
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, /Unsupported reasoning effort\. Use low, medium, or high\./);
+        assert.equal(workspace.fake.readState(), null);
+    });
+}
+test("a review reports an --effort that cannot be applied on stderr in text mode only", () => {
+    const workspace = setupWorkspace({ replies: [{ text: REVIEW_JSON }], configOptions: [] });
+    const text = companion(["audit", "--effort", "low"], workspace);
+    assert.equal(text.status, 0, text.stderr);
+    assert.equal(text.stderr.trim(), "This Grok build exposes no reasoning effort selector; --effort low was not applied.");
+    const json = companion(["audit", "--json", "--effort", "low"], workspace);
+    assert.equal(json.status, 0, json.stderr);
+    assert.ok(JSON.parse(json.stdout).result);
     assert.doesNotMatch(json.stderr, /effort/i);
 });
 test("the effort notice is not printed for the implicit default or when --effort was applied", () => {

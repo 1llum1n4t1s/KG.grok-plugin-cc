@@ -44,6 +44,16 @@ if (argv[0] === "models") {
   process.exit(0);
 }
 
+if (argv[0] === "usage") {
+  if (SCENARIO_PATH) fs.appendFileSync(SCENARIO_PATH + ".usage", "called\\n");
+  if (scenario.usage) {
+    process.stdout.write(scenario.usage.stdout ?? "");
+    process.exit(scenario.usage.status ?? 0);
+  }
+  process.stderr.write("Error: \`grok usage\` can't show your plan's usage here yet. Run /usage inside grok instead.\\n");
+  process.exit(1);
+}
+
 if (!(argv[0] === "agent" && argv[1] === "stdio")) {
   process.stderr.write("fake grok: unsupported invocation: " + argv.join(" ") + "\\n");
   process.exit(2);
