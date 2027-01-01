@@ -18,6 +18,7 @@
     "second-opinion"
   ],
   "skills": "./codex-skills/",
+  "hooks": "./hooks/codex-hooks.json",
   "interface": {
     "displayName": "Grok Build Companion",
     "shortDescription": "Run Grok reviews, audits, searches, tasks, and image generation",

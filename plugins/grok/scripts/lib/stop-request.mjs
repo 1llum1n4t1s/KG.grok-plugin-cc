@@ -1,2 +1,11 @@
-/** MCP サーバーからの停止要求。companion に preload した mcp-parent-watch.mts が process へ通知する。 */
+/** 停止の要求。MCP サーバーの preload（mcp-parent-watch.mts）と、ジョブの cancel（jobs.mts）が process へ通知する。 */
 export const STOP_REQUEST_EVENT = "grok-plugin-stop";
+let requested = false;
+/** 実行を中断させる。プロンプトの送信前に求められた分は、送信の直前に isStopRequested で確かめる。 */
+export function requestStop() {
+    requested = true;
+    process.emit(STOP_REQUEST_EVENT);
+}
+export function isStopRequested() {
+    return requested;
+}

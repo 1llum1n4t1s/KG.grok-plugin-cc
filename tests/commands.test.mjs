@@ -50,8 +50,19 @@ const PUBLIC_WORKFLOWS = [
     "video",
     "x"
 ];
+// 記録済みのジョブを扱うコマンド。利用者だけが呼び、companion の出力をそのまま見せる。
+const JOB_COMMANDS = ["cancel", "result", "status"];
 test("the plugin exposes exactly the supported commands", () => {
-    assert.deepEqual(listCommands(), PUBLIC_WORKFLOWS);
+    // 引き継ぐのは Claude Code の会話なので、transfer は Codex には出さない。
+    assert.deepEqual(listCommands(), [...PUBLIC_WORKFLOWS, ...JOB_COMMANDS, "transfer"].sort());
+});
+test("job and transfer commands are user-only and run the companion directly", () => {
+    for (const name of [...JOB_COMMANDS, "transfer"]) {
+        const command = read(`commands/${name}.md`);
+        assert.match(command, /^disable-model-invocation: true$/m, name);
+        assert.match(command, /^allowed-tools: Bash\(bun:\*\)$/m, name);
+        assert.ok(command.includes(`!\`bun "--config=\${CLAUDE_PLUGIN_ROOT}/config/bunfig.toml" --no-env-file "\${CLAUDE_PLUGIN_ROOT}/scripts/grok-companion.mjs" ${name} "$ARGUMENTS"\``), name);
+    }
 });
 test("both hosts launch the companion only with Bun 1.5.0 or later", () => {
     for (const name of PUBLIC_WORKFLOWS) {
@@ -76,16 +87,16 @@ test("both hosts launch the companion only with Bun 1.5.0 or later", () => {
     }
 });
 test("Codex exposes the same workflows as native skills", () => {
-    const nativeSkillNames = PUBLIC_WORKFLOWS.map((name) => `source-command-${name}`);
+    const nativeSkillNames = [...PUBLIC_WORKFLOWS, ...JOB_COMMANDS].sort().map((name) => `source-command-${name}`);
     assert.equal(fs.existsSync(path.join(PLUGIN_ROOT, "skills")), false);
     // grok-imagine-runtime is the only model-invoked Codex skill (see the imagine helper test).
     assert.deepEqual(listSkills("codex-skills"), ["grok-imagine-runtime", "grok-video-runtime", ...nativeSkillNames]);
     const runtime = read("references/codex-runtime.md");
-    assert.match(runtime, /once in the foreground with a new direct ACP connection/i);
-    assert.match(runtime, /Do not detach or poll a separate job/i);
-    assert.match(runtime, /Reject --background/i);
+    assert.match(runtime, /once with its own direct ACP connection/i);
+    assert.match(runtime, /Use it only when the user asks for background work/i);
+    assert.match(runtime, /Imagine and video have no background mode/i);
     assert.match(runtime, /reviews return reviewText and tasks return finalMessage/i);
-    assert.match(runtime, /does not resume tasks or retrieve stored jobs/i);
+    assert.match(runtime, /continued session is read-only again unless this request also has --write/i);
     for (const name of nativeSkillNames) {
         const source = read(`codex-skills/${name}/SKILL.md`);
         assert.match(source, /^---\r?\n/, `${name} is missing skill frontmatter`);
@@ -101,7 +112,7 @@ test("Codex exposes the same workflows as native skills", () => {
             assert.match(source, /one foreground task --json without --write/i);
         else
             assert.match(source, /grok-companion\.mjs/, `${name} does not call the companion script`);
-        assert.doesNotMatch(source, /AskUserQuestion|run_in_background|CLAUDE_PLUGIN_ROOT|source-command-(?:status|result)/);
+        assert.doesNotMatch(source, /AskUserQuestion|run_in_background|CLAUDE_PLUGIN_ROOT/);
     }
     const audit = read("codex-skills/source-command-audit/SKILL.md");
     assert.match(audit, /subcommand.*`audit`|`audit`\s*subcommand/i);
@@ -148,17 +159,18 @@ test("every command declares frontmatter and routes through a foreground workflo
             assert.match(source, /grok-companion\.mjs/, `${name} does not call the companion script`);
     }
 });
-// review / adversarial-review / audit の入口は同じ配線契約を持つ。前景実行の文言だけが
-// review と audit で異なり、audit だけは差分を無視することを明言する。
+// review / adversarial-review / audit の入口は同じ配線契約を持つ。audit だけは差分を無視することを明言する。
 for (const [name, workflow] of [["review", "review"], ["adversarial-review", "review"], ["audit", "audit"]]) {
-    test(`${name} entrypoint wires to its own companion subcommand in the foreground`, () => {
+    test(`${name} entrypoint wires to its own companion subcommand and lets the user choose the background`, () => {
         const source = read(`commands/${name}.md`);
         // name は英小文字とハイフンだけなので RegExp へそのまま埋め込める。
         assert.match(source, new RegExp(`grok-companion\\.mjs> ${name} <safely-quoted-known-flag-argv> -- <safely-quoted-focus1argv>`));
-        assert.match(source, new RegExp(`Always run the ${workflow} in the foreground`, "i"));
-        assert.match(source, /`--background`[\s\S]*runs only in the foreground/i);
-        assert.doesNotMatch(source, /run_in_background:\s*true/);
-        assert.doesNotMatch(source, /AskUserQuestion/);
+        assert.match(source, new RegExp(`With \`--wait\`, do not ask. Run the ${workflow} in the foreground`));
+        assert.match(source, new RegExp(`With \`--background\`, do not ask. Run the ${workflow} in the background`));
+        assert.match(source, /AskUserQuestion` exactly once/);
+        assert.match(source, /skill or the model started this command without either flag, do not ask/);
+        // 切り離すのは companion の役目で、二重に背景へ回さない。
+        assert.match(source, /Do not also use `run_in_background`/);
         // 監査は差分レビューではないことを利用者向けに明言していること。
         if (name === "audit")
             assert.match(source, /ignores the current git diff/i);
@@ -307,9 +319,18 @@ test("setup entries run the helper and follow its guidance without installing au
     assert.match(codex, /preserve its login guidance/i);
     assert.match(codex, /do not install or authenticate automatically/i);
 });
-test("automatic lifecycle and review-gate hooks are absent", () => {
-    const hooks = JSON.parse(read("hooks/hooks.json"));
-    assert.deepEqual(hooks.hooks, {});
+test("hooks start only the bundled scripts, with the plugin's own Bun configuration", () => {
+    const hooks = JSON.parse(read("hooks/hooks.json")).hooks;
+    assert.deepEqual(Object.keys(hooks).sort(), ["SessionEnd", "SessionStart", "Stop"]);
+    for (const [event, script] of [["SessionStart", "session-lifecycle-hook"], ["SessionEnd", "session-lifecycle-hook"], ["Stop", "stop-review-gate-hook"]]) {
+        const [{ command }] = hooks[event][0].hooks;
+        assert.ok(command.startsWith('bun "--config=${CLAUDE_PLUGIN_ROOT}/config/bunfig.toml" --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/'), command);
+        assert.ok(command.includes(`/${script}.mjs"`), command);
+        assert.ok(fs.existsSync(path.join(PLUGIN_ROOT, "scripts", `${script}.mjs`)));
+    }
+    // Codex は指定が無いと hooks/hooks.json を読む。Claude Code 用の hook が動かないよう、空の登録を指す。
+    const codex = JSON.parse(read(".codex-plugin/plugin.json"));
+    assert.deepEqual(JSON.parse(read(codex.hooks)).hooks, {});
 });
 // コミュニティマーケットプレイスに出す以上、掲載カードに出る情報は
 // 欠けたままリリースしたくない。bump-version は version しか触らないので、

@@ -7,7 +7,10 @@ import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import test from "node:test";
 import { collectWorkingTreeSnapshot, collectReviewContext, getWorkingTreeState, resolveReviewTarget } from "../plugins/grok/scripts/lib/git.mjs";
+import { overridePlatform } from "./helpers.mjs";
 process.env.GROK_PLUGIN_LANGUAGE = "en";
+// helper は mock し、Windows の収集の経路をどの OS でも確かめる。
+test.after(overridePlatform("win32"));
 // snapshot の実装前に固定する失敗条件。実 Git、作業ファイル、削除は使わない。
 // 外部変換、未対応の正規化、競合、gitlink、不完全な一覧を安全側へ閉じる。
 const baseline = Buffer.from("base\n");

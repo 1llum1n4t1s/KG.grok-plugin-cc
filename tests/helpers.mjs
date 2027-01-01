@@ -24,7 +24,11 @@ export function grokFixtureEnv(scriptPath, wrapperPath) {
         writeExecutable(wrapperPath, `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(scriptPath)} "$@"\n`);
     }
     // 出力文言の検証が実行環境の言語に左右されないよう、表示言語は英語に固定する（言語別の検証は個別に上書きする）。
-    return { ...process.env, GROK_PLUGIN_LANGUAGE: "en", GROK_BIN: bin, GROK_TEST_NODE: process.execPath, GROK_TEST_SCRIPT: scriptPath };
+    const env = { ...process.env };
+    // 開発者のセッションや実際の記録を巻き込まないよう、ジョブの置き場はフィクスチャごとに分ける。
+    for (const name of ["CLAUDE_PLUGIN_DATA", "PLUGIN_DATA", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "GROK_COMPANION_SESSION_ID", "GROK_COMPANION_TRANSCRIPT_PATH", "GROK_COMPANION_NO_RECORD", "CLAUDE_ENV_FILE"])
+        delete env[name];
+    return { ...env, GROK_COMPANION_PLUGIN_DATA: path.join(path.dirname(wrapperPath), "plugin-data"), GROK_PLUGIN_LANGUAGE: "en", GROK_BIN: bin, GROK_TEST_NODE: process.execPath, GROK_TEST_SCRIPT: scriptPath };
 }
 export function run(command, args, options = {}) {
     const shell = options.shell ?? (process.platform === "win32" && !path.isAbsolute(command));
@@ -36,6 +40,12 @@ export function run(command, args, options = {}) {
         shell,
         windowsHide: true
     });
+}
+/** OS ごとの経路を、どの OS のテストでも通す。戻す関数を返す。 */
+export function overridePlatform(platform) {
+    const original = Object.getOwnPropertyDescriptor(process, "platform");
+    Object.defineProperty(process, "platform", { ...original, value: platform });
+    return () => Object.defineProperty(process, "platform", original);
 }
 export function initGitRepo(cwd) {
     run("git", ["init", "-b", "main"], { cwd });

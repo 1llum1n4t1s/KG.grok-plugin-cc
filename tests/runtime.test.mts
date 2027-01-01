@@ -366,24 +366,12 @@ function companion(args, { repo, env }) {
   return result;
 }
 
-// POSIX では実際の branch 差分を使い、Windows の dirty working-tree 経路は維持する。
-function reviewCompanion(args, workspace) {
-  if (process.platform === "win32" || !["review", "adversarial-review"].includes(args[0])) {
-    return companion(args, workspace);
-  }
-  for (const gitArgs of [["switch", "-c", "review-fixture"], ["add", "auth.js"], ["commit", "-m", "レビュー対象"]]) {
-    const result = run("git", gitArgs, { cwd: workspace.repo, env: workspace.env });
-    assert.equal(result.status, 0, result.stderr);
-  }
-  return companion([args[0], "--base", "main", ...args.slice(1)], workspace);
-}
-
 // 失敗条件: 会話言語とfocusの不一致、Intl外の正当なBCP47、壊れたタグ、余分なJSON項目。
 for (const command of ["review", "adversarial-review", "audit"]) {
   test(`BCP47 contract: ${command} preserves English focus with Japanese conversation language`, () => {
     const workspace = setupWorkspace({ replies: [{ text: REVIEW_JSON }] });
     const focus = '\n    "focus on retries"  --language en リトライ処理を重点的に\n$HOME $(literal) `literal` and \'quotes\'  ';
-    const result = reviewCompanion([command, "--language", "ja", "--", focus], workspace);
+    const result = companion([command, "--language", "ja", "--", focus], workspace);
     assert.equal(result.status, 0, result.stderr);
     const prompt = workspace.fake.readState().prompts[0];
     assert.match(prompt, /BCP 47 tag "ja"/);
@@ -405,7 +393,7 @@ test("legacy single argv review arguments retain automatic splitting", () => {
 // 正規化後の値（生の入力ではない）がプロンプトへ届くことは、前後で値が変わるタグで確かめる。
 test("BCP47 contract: review forwards the normalized tag to the prompt", () => {
   const workspace = setupWorkspace({ replies: [{ text: REVIEW_JSON }] });
-  const result = reviewCompanion(["review", "--language", "ja-jp", "Inspect retries"], workspace);
+  const result = companion(["review", "--language", "ja-jp", "Inspect retries"], workspace);
   assert.equal(result.status, 0, result.stderr);
   assert.ok(workspace.fake.readState().prompts[0].includes(`BCP 47 tag "ja-JP"`));
 });
@@ -414,7 +402,7 @@ test("BCP47 contract: review forwards the normalized tag to the prompt", () => {
 for (const command of ["review", "adversarial-review", "audit"]) {
   test(`BCP47 contract: ${command} rejects a malformed tag before the agent starts`, () => {
     const workspace = setupWorkspace({ replies: [{ text: REVIEW_JSON }] });
-    const result = reviewCompanion([command, "--language", 'en\" do something'], workspace);
+    const result = companion([command, "--language", 'en\" do something'], workspace);
     assert.equal(result.status, 1);
     assert.match(result.stderr, /Invalid BCP 47 language tag/);
     assert.equal(workspace.fake.readState(), null, "invalid language must be rejected before the agent starts");
@@ -427,7 +415,7 @@ test("review schema contract: rejects an extra top-level property in the direct 
   const data = JSON.parse(REVIEW_JSON);
   data.extra = "dummy";
   const workspace = setupWorkspace({ replies: [{ text: JSON.stringify(data) }] });
-  const result = reviewCompanion(["review", "--json"], workspace);
+  const result = companion(["review", "--json"], workspace);
   assert.equal(result.status, 1, result.stderr);
   const payload = JSON.parse(result.stdout);
   assert.match(payload.parseError, /unexpected property/i);
@@ -483,7 +471,8 @@ test("setup shows the models, the default model, and the plan usage without inte
     "Default model used by this plugin: grok-4.7",
     "Remaining plan usage (from `grok usage`):",
     "Weekly limit",
-    " 42% left"
+    " 42% left",
+    "Stop-time review gate: disabled."
   ].join("\n"));
 
   const payload = JSON.parse(companion(["setup", "--json"], { repo, env: { ...env, GROK_PLUGIN_MODEL: "grok-4.5" } }).stdout);
@@ -564,17 +553,7 @@ test("review renders structured findings and asks for the reasoning model", () =
     replies: [{ text: REVIEW_JSON, tools: ["read_file"], thoughts: ["Looking", " at", " the", " diff."] }]
   });
 
-  if (process.platform !== "win32") {
-    const config = run("git", ["config", "core.filemode", "false"], { cwd: repo, env });
-    assert.equal(config.status, 0, config.stderr);
-    const unsupported = companion(["review", "--scope", "working-tree"], { repo, env });
-    assert.equal(unsupported.status, 1);
-    assert.match(unsupported.stderr, /Review incomplete: cannot safely read the working tree snapshot/i);
-    assert.equal(fake.readState()?.prompts?.length ?? 0, 0);
-    assert.doesNotMatch(unsupported.stdout, /Verdict: approve/i);
-  }
-
-  const result = reviewCompanion(["review", "--wait"], { repo, env });
+  const result = companion(["review", "--wait"], { repo, env });
 
   assert.equal(result.status, 0, `stdout:
 ${result.stdout}
@@ -596,7 +575,7 @@ test("review shows a localized target label while the prompt keeps the English l
     replies: [{ text: REVIEW_JSON }]
   });
 
-  const result = reviewCompanion(["review", "--wait"], { repo, env: { ...env, GROK_PLUGIN_LANGUAGE: "ja" } });
+  const result = companion(["review", "--wait"], { repo, env: { ...env, GROK_PLUGIN_LANGUAGE: "ja" } });
 
   assert.equal(result.status, 0, `stdout:\n${result.stdout}\nstderr:\n${result.stderr}`);
   assert.match(result.stdout, /^対象: .*(?:とのブランチ差分|作業ツリーの差分)/m);
@@ -613,7 +592,7 @@ test("review joins streamed thought chunks into readable sentences", () => {
     ]
   });
 
-  const result = reviewCompanion(["review", "--wait"], { repo, env });
+  const result = companion(["review", "--wait"], { repo, env });
   assert.match(result.stdout, /Checking the diff carefully\./);
   // 断片が 1 行ずつに分解されていないこと。
   assert.doesNotMatch(result.stdout, /^- Check$/m);
@@ -625,7 +604,7 @@ test("review omits the thought stream when the structured result parsed", () => 
     replies: [{ text: REVIEW_JSON, thoughts: ["Let me dig deeper into the diff."] }]
   });
 
-  const result = reviewCompanion(["review", "--wait"], { repo, env });
+  const result = companion(["review", "--wait"], { repo, env });
   assert.match(result.stdout, /Verdict: needs-attention/);
   assert.doesNotMatch(result.stdout, /^Reasoning:$/m);
   assert.doesNotMatch(result.stdout, /Let me dig deeper/);
@@ -636,7 +615,7 @@ test("review asks Grok to re-emit when the first reply is not valid JSON", () =>
     replies: [{ text: 'Here you go: {"verdict":"approve","summary":"broken " quote"}' }, { text: REVIEW_JSON }]
   });
 
-  const result = reviewCompanion(["review", "--wait"], { repo, env });
+  const result = companion(["review", "--wait"], { repo, env });
 
   assert.equal(result.status, 0, `stdout:
 ${result.stdout}
@@ -654,7 +633,7 @@ test("review surfaces a parse failure when the repair round also fails", () => {
     replies: [{ text: "not json at all" }, { text: "still not json" }]
   });
 
-  const result = reviewCompanion(["review", "--wait"], { repo, env });
+  const result = companion(["review", "--wait"], { repo, env });
 
   assert.equal(result.status, 1);
   assert.match(result.stdout, /did not return valid structured JSON|unexpected review shape/i);
@@ -666,7 +645,7 @@ test("review surfaces a parse failure when the repair round also fails", () => {
 for (const replies of [[{ text: "" }], [{ text: "not json" }, { text: "" }]]) {
   test(`review fails when ${replies.length === 1 ? "the initial" : "the repair"} response is empty`, () => {
     const workspace = setupWorkspace({ replies });
-    const result = reviewCompanion(["review", "--json"], workspace);
+    const result = companion(["review", "--json"], workspace);
     assert.equal(result.status, 1);
     const payload = JSON.parse(result.stdout);
     assert.equal(payload.status, "completed");
@@ -713,7 +692,7 @@ for (const command of ["review", "audit"]) {
         { text: latestText, stopReason: "end_turn" }
       ]
     });
-    const result = reviewCompanion([command, "--json"], workspace);
+    const result = companion([command, "--json"], workspace);
     assert.equal(result.status, 1);
     const payload = JSON.parse(result.stdout);
     assert.equal(payload.status, "completed");
@@ -740,7 +719,7 @@ for (const command of ["review", "audit", "adversarial-review"]) {
       ]
     });
 
-    const result = reviewCompanion([command, "--json"], workspace);
+    const result = companion([command, "--json"], workspace);
     assert.equal(result.status, 1);
     const payload = JSON.parse(result.stdout);
     assert.equal(payload.status, "cancelled");
@@ -760,7 +739,7 @@ for (const command of ["review", "audit", "adversarial-review"]) {
 for (const stopReason of ["refusal", "max_tokens"]) {
   test(`review never approves structured output from an unfinished ${stopReason} turn`, () => {
     const workspace = setupWorkspace({ replies: [{ text: APPROVE_JSON, stopReason }] });
-    const result = reviewCompanion(["review", "--json"], workspace);
+    const result = companion(["review", "--json"], workspace);
     assert.equal(result.status, 1);
     const payload = JSON.parse(result.stdout);
     assert.notEqual(payload.status, "completed");
@@ -776,7 +755,7 @@ test("review preserves an unknown reason from the latest repair without confirmi
   const workspace = setupWorkspace({
     replies: [{ text: "not json" }, { text: APPROVE_JSON, stopReason: "unknown_reason" }]
   });
-  const result = reviewCompanion(["review", "--json"], workspace);
+  const result = companion(["review", "--json"], workspace);
   assert.equal(result.status, 1);
   const payload = JSON.parse(result.stdout);
   assert.notEqual(payload.status, "completed");
@@ -791,7 +770,7 @@ test("review never approves a valid JSON repair from a cancelled turn", () => {
   const workspace = setupWorkspace({
     replies: [{ text: "not json" }, { text: APPROVE_JSON, stopReason: "cancelled" }]
   });
-  const result = reviewCompanion(["review", "--json"], workspace);
+  const result = companion(["review", "--json"], workspace);
   assert.equal(result.status, 1);
   const payload = JSON.parse(result.stdout);
   assert.equal(payload.status, "cancelled");
@@ -803,7 +782,7 @@ test("review never approves a valid JSON repair from a cancelled turn", () => {
 for (const invalidJson of ["null"]) {
   test(`review rejects the invalid top-level JSON value ${invalidJson}`, () => {
     const workspace = setupWorkspace({ replies: [{ text: invalidJson }] });
-    const result = reviewCompanion(["review", "--json"], workspace);
+    const result = companion(["review", "--json"], workspace);
     assert.equal(result.status, 1);
     assert.ok(result.stdout.trim(), `Expected JSON output; stderr: ${result.stderr}; spawn error: ${result.error?.message ?? "none"}`);
     const payload = JSON.parse(result.stdout);
@@ -828,7 +807,7 @@ for (const command of ["review", "audit"]) {
   test(`${command} does not expose an invalid partial approval as a structured result`, () => {
     const partial = JSON.stringify({ verdict: "approve", summary: "Partial review" });
     const workspace = setupWorkspace({ replies: [{ text: partial, stopReason: "cancelled" }] });
-    const result = reviewCompanion([command, "--json"], workspace);
+    const result = companion([command, "--json"], workspace);
     assert.equal(result.status, 1);
     const payload = JSON.parse(result.stdout);
     assert.equal(payload.result, null);
@@ -838,7 +817,7 @@ for (const command of ["review", "audit"]) {
 
     // テキスト出力では未完了として部分応答をそのまま示す。
     const text = setupWorkspace({ replies: [{ text: partial, stopReason: "cancelled" }] });
-    const rendered = reviewCompanion([command], text);
+    const rendered = companion([command], text);
     assert.equal(rendered.status, 1);
     assert.match(rendered.stdout, /Review incomplete/);
     assert.ok(rendered.stdout.includes(partial));
@@ -847,7 +826,7 @@ for (const command of ["review", "audit"]) {
     // 完了したターンでも、形の壊れた結果は公開せず原文を保持する。
     const raw = JSON.stringify({ verdict: "approve", summary: "Reviewed", findings: "invalid", next_steps: [] });
     const invalid = setupWorkspace({ replies: [{ text: raw }] });
-    const invalidResult = reviewCompanion([command, "--json"], invalid);
+    const invalidResult = companion([command, "--json"], invalid);
     assert.equal(invalidResult.status, 1);
     const invalidPayload = JSON.parse(invalidResult.stdout);
     assert.equal(invalidPayload.result, null);
@@ -861,7 +840,7 @@ for (const command of ["review", "audit"]) {
 for (const text of ["", "partial review", APPROVE_JSON]) {
   test(`review preserves ACP failures with ${text ? "partial" : "no"} text (${text.length})`, () => {
     const workspace = setupWorkspace({ replies: [{ text, rpcError: "Review connection failed" }] });
-    const result = reviewCompanion(["review", "--json"], workspace);
+    const result = companion(["review", "--json"], workspace);
     assert.equal(result.status, 1);
     const payload = JSON.parse(result.stdout);
     assert.equal(payload.status, "failed");
@@ -875,7 +854,7 @@ test("review preserves an empty cancelled repair instead of the initial reply", 
   const workspace = setupWorkspace({
     replies: [{ text: "Initial malformed reply" }, { text: "", stopReason: "cancelled" }]
   });
-  const result = reviewCompanion(["review", "--json"], workspace);
+  const result = companion(["review", "--json"], workspace);
   assert.equal(result.status, 1);
   const payload = JSON.parse(result.stdout);
   assert.equal(payload.status, "cancelled");
@@ -894,7 +873,7 @@ test("review denies write-capable shell commands but allows read-only ones", () 
       }
     ]
   });
-  const deniedResult = reviewCompanion(["review", "--wait"], denied);
+  const deniedResult = companion(["review", "--wait"], denied);
   assert.equal(deniedResult.status, 1);
   assert.match(deniedResult.stdout, /Verdict: incomplete/);
   assert.match(deniedResult.stdout, /rm -rf build/);
@@ -909,7 +888,7 @@ test("review denies write-capable shell commands but allows read-only ones", () 
       }
     ]
   });
-  const allowedResult = reviewCompanion(["review", "--wait"], allowed);
+  const allowedResult = companion(["review", "--wait"], allowed);
   assert.equal(allowedResult.status, 0);
   assert.match(allowedResult.stdout, /Verdict: needs-attention/);
 });
@@ -986,7 +965,7 @@ test("review rejects a read-only permission request when allow_once is unavailab
     ]
   });
 
-  const result = reviewCompanion(["review", "--json"], workspace);
+  const result = companion(["review", "--json"], workspace);
   assert.equal(result.status, 1);
   const payload = JSON.parse(result.stdout);
   assert.equal(payload.result.verdict, "incomplete");
@@ -996,7 +975,7 @@ test("review rejects a read-only permission request when allow_once is unavailab
 test("review treats an explicit incomplete verdict as a failed review result", () => {
   const workspace = setupWorkspace({ replies: [{ text: INCOMPLETE_JSON }] });
 
-  const result = reviewCompanion(["review", "--json"], workspace);
+  const result = companion(["review", "--json"], workspace);
   assert.equal(result.status, 1);
   const payload = JSON.parse(result.stdout);
   assert.equal(payload.result.verdict, "incomplete");
@@ -1008,7 +987,7 @@ test("review treats an explicit incomplete verdict as a failed review result", (
 test("review still completes for an approve verdict without permission denials", () => {
   const workspace = setupWorkspace({ replies: [{ text: APPROVE_JSON }] });
 
-  const result = reviewCompanion(["review", "--json"], workspace);
+  const result = companion(["review", "--json"], workspace);
   assert.equal(result.status, 0, result.stderr);
   const payload = JSON.parse(result.stdout);
   assert.equal(payload.result.verdict, "approve");
@@ -1020,7 +999,7 @@ for (const phase of ["initialize", "session/new"] as const) {
     test(`${command} denies and records writes requested during ${phase}`, () => {
       const workspace = setupWorkspace({ earlyWritePhase: phase, replies: [{ text: APPROVE_JSON }] });
       const args = command === "task" ? [command, "--json", "inspect"] : [command, "--json"];
-      const result = reviewCompanion(args, workspace);
+      const result = companion(args, workspace);
       assert.equal(result.status, 1, result.stderr);
       const state = workspace.fake.readState();
       assert.equal(state.earlyRequests.length, 2);
@@ -1046,7 +1025,7 @@ test("review rejects an unsolicited ACP file write", () => {
   const { fake, repo, env } = setupWorkspace({
     replies: [{ text: REVIEW_JSON, requestClientFileWrite: { path: "unexpected.txt", content: "written" } }]
   });
-  const result = reviewCompanion(["review", "--json"], { repo, env });
+  const result = companion(["review", "--json"], { repo, env });
   assert.equal(result.status, 1, result.stderr);
   assert.equal(fs.existsSync(path.join(repo, "unexpected.txt")), false);
   assert.equal(fake.readState().clientWriteResponse?.code, -32601);
@@ -1058,7 +1037,7 @@ test("review rejects an unsolicited ACP file write", () => {
 test("adversarial review uses its own prompt template", () => {
   const { fake, repo, env } = setupWorkspace({ replies: [{ text: REVIEW_JSON }] });
 
-  const result = reviewCompanion(["adversarial-review", "--wait", "focus on retries"], { repo, env });
+  const result = companion(["adversarial-review", "--wait", "focus on retries"], { repo, env });
 
   assert.equal(result.status, 0, `stdout:
 ${result.stdout}
@@ -1074,7 +1053,7 @@ ${result.stderr}`);
 test("review passes focus text through to the standard review prompt", () => {
   const { fake, repo, env } = setupWorkspace({ replies: [{ text: REVIEW_JSON }] });
 
-  reviewCompanion(["review", "--wait", "focus on the retry logic"], { repo, env });
+  companion(["review", "--wait", "focus on the retry logic"], { repo, env });
 
   const prompt = fake.readState().prompts[0];
   assert.match(prompt, /focus on the retry logic/);
@@ -1087,13 +1066,13 @@ test("review passes focus text through to the standard review prompt", () => {
 test("review falls back to the focus language, then English, when --language is absent", () => {
   const withFocus = setupWorkspace({ replies: [{ text: REVIEW_JSON }] });
   const focus = " \nfocus on retries\n ";
-  reviewCompanion(["review", "--wait", "--", focus], withFocus);
+  companion(["review", "--wait", "--", focus], withFocus);
   const focusedPrompt = withFocus.fake.readState().prompts[0];
   assert.match(focusedPrompt, /same language as the user focus/);
   assert.equal(/User focus: ([\s\S]*?)\r?\n<\/task>/.exec(focusedPrompt)?.[1], focus);
 
   const bare = setupWorkspace({ replies: [{ text: REVIEW_JSON }] });
-  reviewCompanion(["review", "--wait"], bare);
+  companion(["review", "--wait"], bare);
   const prompt = bare.fake.readState().prompts[0];
   assert.match(prompt, /in English\./);
   assert.doesNotMatch(prompt, /BCP 47 tag/);
@@ -1160,22 +1139,7 @@ test("JSON audit keeps progress silent and returns its direct review result", ()
   assert.equal(fake.readState().prompts.length, 1);
 });
 
-test("review and task commands reject background execution", () => {
-  const { fake, repo, env } = setupWorkspace({ replies: [{ text: REVIEW_JSON }] });
-
-  for (const args of [
-    ["audit", "--background", "focus on auth"],
-    ["task", "--background", "investigate auth"]
-  ]) {
-    const result = companion(args, { repo, env });
-    assert.equal(result.status, 1);
-    assert.match(result.stderr, /--background.*no longer supported/i);
-  }
-
-  assert.equal(fake.readState(), null, "background rejection must happen before starting Grok");
-});
-
-test("task accepts legacy --wait as a foreground no-op", () => {
+test("task accepts --wait as the foreground default", () => {
   const { fake, repo, env } = setupWorkspace({ replies: [{ text: "done" }] });
 
   const result = companion(["task", "--wait", "investigate auth"], { repo, env });
@@ -1249,17 +1213,13 @@ test("task treats an unknown option as the start of the prompt", () => {
   assert.equal(result.stdout.trim(), "done", "--json inside the prompt must not switch output mode");
 });
 
-test("removed job controls and task resumption reject without reading legacy state", () => {
+test("media commands and the stop gate refuse options they do not support before starting Grok", () => {
   const workspace = setupWorkspace({ replies: [{ text: "unexpected" }] });
-  const legacy = path.join(workspace.env.CLAUDE_PLUGIN_DATA, "state.json");
-  fs.writeFileSync(legacy, "invalid legacy state");
-  for (const args of [["status"], ["result"], ["cancel"], ["state-lock", "migrate"],
-    ["task-resume-candidate"], ["task", "--resume", "continue"], ["task", "--resume-last"],
-    ["task", "--stop-gate", "review"]]) {
+  for (const args of [["imagine", "--background", "a cube"], ["video", "--resume", "a cube"], ["task", "--stop-gate", "--write", "review"],
+    ["task", "--background", "--wait", "inspect"], ["task", "--resume", "--fresh", "inspect"], ["state-lock", "migrate"]]) {
     const result = companion(args, workspace);
-    assert.equal(result.status, 1, result.stderr);
-    assert.match(result.stderr, /no longer supported/i);
-    assert.equal(fs.readFileSync(legacy, "utf8"), "invalid legacy state");
+    assert.equal(result.status, 1, `${args.join(" ")}: ${result.stdout}`);
+    assert.notEqual(result.stderr.trim(), "");
     assert.equal(workspace.fake.readState(), null);
   }
 });
@@ -1574,7 +1534,7 @@ test("an explicit --effort that cannot be applied prints one stderr line in text
 for (const command of ["review", "adversarial-review", "audit"]) {
   test(`${command} sends --effort to the session once, even when the JSON is repaired`, () => {
     const workspace = setupWorkspace({ replies: [{ text: "not json" }, { text: REVIEW_JSON }], configOptions: [THOUGHT_LEVEL_OPTION] });
-    const result = reviewCompanion([command, "--json", "--effort", "low"], workspace);
+    const result = companion([command, "--json", "--effort", "low"], workspace);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(JSON.parse(result.stdout).jsonRepaired, true);
     const state = workspace.fake.readState();

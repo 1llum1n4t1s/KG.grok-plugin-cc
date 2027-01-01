@@ -16,7 +16,7 @@ test("foreground review ignores old state, enforces read-only permission, and cl
   const fake = installFakeGrok({ replies: [{ text: output }] });
   try {
     initGitRepo(workspace);
-    const env = { ...fake.env, CLAUDE_PLUGIN_DATA: path.join(workspace, "old-state"), PLUGIN_DATA: path.join(workspace, "old-state") };
+    const env = { ...fake.env, GROK_COMPANION_PLUGIN_DATA: path.join(fake.binDir, "old-state"), PLUGIN_DATA: path.join(fake.binDir, "old-state") };
     fs.mkdirSync(env.PLUGIN_DATA);
     fs.writeFileSync(path.join(env.PLUGIN_DATA, "state.json"), "invalid legacy state");
     const invoke = args => spawnSync(process.execPath, [cli, ...args], { cwd: workspace, env, encoding: "utf8", timeout: 15000 });
@@ -24,7 +24,7 @@ test("foreground review ignores old state, enforces read-only permission, and cl
     assert.equal(review.status, 0, review.stderr);
     assert.equal(JSON.parse(review.stdout).result.summary, "Reviewed");
     assert.equal(fs.readFileSync(path.join(env.PLUGIN_DATA, "state.json"), "utf8"), "invalid legacy state");
-    assert.deepEqual(fs.readdirSync(env.PLUGIN_DATA), ["state.json"]);
+    assert.deepEqual(fs.readdirSync(env.PLUGIN_DATA).sort(), ["grok-state", "state.json"]);
     const agent = fake.readState();
     assert.equal(agent.sessions, 1);
     assert.throws(() => process.kill(agent.pid, 0), { code: "ESRCH" });
@@ -108,9 +108,6 @@ GrokAcpClient.connectForeground = async (...args) => {
       assert.match(response.stderr, /RPC エラーコード/);
       assert.doesNotMatch(response.stderr, /Grok の利用枠が不足しています/);
     }
-    const resume = invoke(["task", "--resume", "continue"]);
-    assert.equal(resume.status, 1);
-    assert.match(resume.stderr, /Grok.s own commands/);
   } finally {
     // 削除ガードと保持フラグ（GROK_TEST_DEFER_CLEANUP）を通すため helpers 経由で清掃する。
     removeTempFixture(workspace, { recursive: true, force: true });

@@ -332,11 +332,14 @@ class SpawnedAcpClient extends AcpClientBase {
                 beforeSpawn: () => {
                     if (this.closed || this.closeStarted)
                         throw new Error("Direct Grok agent was closed before supervisor startup.");
+                    this.options.onAgentOwner?.(null);
                     this.directAgentSpawnAttempted = true;
                 }
             });
             this.windowsOwnedAgent = await this.windowsOwnedStartup;
             this.proc = this.windowsOwnedAgent.proc;
+            if (this.proc.pid)
+                this.options.onAgentOwner?.(this.proc.pid);
             if (this.closed || this.closeStarted) {
                 await this.close();
                 throw new Error("Direct Grok agent was closed during startup.");
@@ -346,6 +349,7 @@ class SpawnedAcpClient extends AcpClientBase {
             const spawnChild = () => {
                 if (this.closed || this.closeStarted)
                     throw new Error("Direct Grok agent was closed before spawn.");
+                this.options.onAgentOwner?.(null);
                 this.directAgentSpawnAttempted = true;
                 this.proc = childProcess.spawn(process.execPath, [`--config=${BUN_CONFIG}`, "--no-env-file", POSIX_AGENT_SUPERVISOR, command, ...args], {
                     cwd: this.cwd,
@@ -361,6 +365,8 @@ class SpawnedAcpClient extends AcpClientBase {
             // PIDだけを受け取る停止APIを作らず、このspawnの直子だけをclosureに固定する。
             const child = this.proc;
             const groupPid = child.pid;
+            if (groupPid)
+                this.options.onAgentOwner?.(groupPid);
             let childExited = false;
             let childClosed = false;
             let groupSignalled = false;

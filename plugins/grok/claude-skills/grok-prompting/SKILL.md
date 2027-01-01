@@ -33,7 +33,7 @@ When to add blocks:
 How to choose prompt shape:
 - Use built-in `review` or `adversarial-review` commands when the job is reviewing local git changes. Those prompts already carry the review contract.
 - Use `task` when the task is diagnosis, planning, research, or implementation and you need to control the prompt more directly.
-- For follow-up conversations, use Grok itself; the companion starts a new session for each task.
+- A task starts a new session unless `--resume` is given. When continuing one, send only the new instruction; the earlier conversation is still there.
 
 Working rules:
 - Prefer explicit prompt contracts over vague nudges.

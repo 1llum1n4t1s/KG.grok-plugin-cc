@@ -248,3 +248,18 @@ describe("splitRawArgumentString", () => {
         });
     });
 });
+describe("parseArgs: optional values", () => {
+    const resume = { valueOptions: ["model"], booleanOptions: ["resume", "write"], optionalValues: { resume: /^task-[a-z0-9]+$/ } };
+    for (const [name, argv, options, positionals] of [
+        ["a matching next argument", ["--resume", "task-a1", "go"], { resume: "task-a1" }, ["go"]],
+        ["an ordinary word stays in the prompt", ["--resume", "continue", "task-a1"], { resume: true }, ["continue", "task-a1"]],
+        ["another option", ["--resume", "--write"], { resume: true, write: true }, []],
+        ["the last argument", ["--resume"], { resume: true }, []],
+        ["the inline form", ["--resume=task-a1"], { resume: "task-a1" }, []]
+    ]) {
+        it(name, () => assert.deepStrictEqual(parseArgs(argv, resume), { options, positionals }));
+    }
+    it("an empty inline value is an error, not a missing one", () => {
+        assert.throws(() => parseArgs(["--resume=", "go"], resume), /--resume/);
+    });
+});

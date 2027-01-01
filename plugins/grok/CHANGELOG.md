@@ -5,6 +5,11 @@
 - When no model is given, and for the `latest` and `fast` aliases, the plugin now picks the newest version among the models the session offers, so a new Grok version is used without a plugin update. An explicit model ID is still used exactly as given.
 - `setup` now lists the available models, the model used by default, and the remaining plan usage when Grok can report it.
 - `review`, `adversarial-review`, and `audit` now accept `--effort low|medium|high`, also as the `effort` argument of the MCP tools.
+- `review`, `adversarial-review`, `audit`, and `rescue` can now run in the background with `--background`. Check progress with `/grok:status`, read the answer with `/grok:result`, and stop a job with `/grok:cancel`. Foreground runs are listed too.
+- `/grok:rescue` now accepts `--resume [id]`, `--resume-last`, and `--fresh`, so an earlier rescue task of the same repository can continue in its Grok session. Permission to edit is not carried over.
+- Added `/grok:transfer`, which passes the current Claude Code conversation to a new Grok session. What you and Claude wrote is sent to xAI.
+- Grok can now review the last turn each time Claude stops. This is off by default and runs only in repositories where you ran `/grok:setup --enable-review-gate` (Claude Code only).
+- Uncommitted changes can now be reviewed on macOS and Linux. Files that cannot be read safely are left out and listed in the result. Windows behaves as before.
 
 ## 1.2.9
 

@@ -33,6 +33,10 @@ export interface FakeGrokScenario {
   /** session/set_model 成功後の session/load が返す configOptions。未指定なら session/new と同じ。 */
   configOptionsAfterModel?: Record<string, unknown>[];
   setModelUnsupported?: boolean;
+  /** session/new が返すセッション ID。実物は UUID。 */
+  sessionId?: string;
+  /** session/load の応答の前と、次のプロンプトの始めに、過去の発言として送る文章。後のほうは `_meta.isReplay` を付ける。 */
+  replay?: string;
   holdPrompt?: boolean;
   /** `grok models` に未認証と答えさせる。 */
   signInExpired?: boolean;
@@ -111,6 +115,12 @@ function send(message) {
 
 let promptIndex = 0;
 
+function sendReplay(sessionId, extra) {
+  for (const sessionUpdate of ["user_message_chunk", "agent_message_chunk"]) {
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate, content: { type: "text", text: scenario.replay } }, ...extra } });
+  }
+}
+
 function handle(message) {
   const { id, method, params } = message;
 
@@ -156,7 +166,7 @@ function handle(message) {
       state.sessions += 1;
       persist();
       send({ jsonrpc: "2.0", id, result: {
-        sessionId: "fake-session-" + state.sessions,
+        sessionId: scenario.sessionId ?? "fake-session-" + state.sessions,
         models: {
           currentModelId: scenario.defaultModel ?? "grok-fake-nonreasoning",
           availableModels: (scenario.availableModels ?? ["grok-fake-nonreasoning", "grok-4.7", "grok-4.6", "grok-4.5"]).map((m) => ({ modelId: m, name: m }))
@@ -175,6 +185,7 @@ function handle(message) {
       }
       state.loads.push(params.sessionId);
       persist();
+      if (scenario.replay) sendReplay(params.sessionId, {});
       {
         const afterModel = state.models.length > 0 && Array.isArray(scenario.configOptionsAfterModel)
           ? scenario.configOptionsAfterModel
@@ -210,6 +221,7 @@ function handle(message) {
       state.prompts.push(params.prompt.map((block) => block.text).join(""));
       persist();
 
+      if (scenario.replay) sendReplay(params.sessionId, { _meta: { isReplay: true } });
       if (scenario.holdPrompt) {
         return;
       }

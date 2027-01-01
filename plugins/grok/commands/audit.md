@@ -1,7 +1,7 @@
 ---
 description: Run a Grok audit of the entire existing codebase, ignoring the current diff. Use only when the user, or a skill the user started, asks for a Grok audit.
-argument-hint: '[--language <bcp47>] [--effort low|medium|high] [focus ...]'
-allowed-tools: Read, Glob, Grep, Bash(bun:*), Bash(git:*)
+argument-hint: '[--wait|--background] [--language <bcp47>] [--effort low|medium|high] [focus ...]'
+allowed-tools: Read, Glob, Grep, Bash(bun:*), Bash(git:*), AskUserQuestion
 ---
 
 Run a Grok audit of the entire existing codebase. Unlike `/grok:review`, this ignores the current git diff and reviews the source as it exists on disk.
@@ -14,10 +14,16 @@ Core constraint:
 - Do not fix issues, apply patches, or suggest that you are about to make changes.
 - Your only job is to run the audit and return Grok's output verbatim to the user.
 
-Execution rules:
-- Always run the audit in the foreground. Do not use a background task, `run_in_background`, or a detached process.
-- If the leading flags before the focus include `--background`, stop and say that this command runs only in the foreground.
-- A `--wait` flag before the focus has no effect and may be forwarded; inside focus it is literal text.
+Execution mode rules:
+- Only flags before the focus select the mode; inside the focus, `--wait` and `--background` are literal text.
+- With `--wait`, do not ask. Run the audit in the foreground.
+- With `--background`, do not ask. Run the audit in the background.
+- If a skill or the model started this command without either flag, do not ask. Run it in the foreground.
+- Otherwise, if the user started this command directly, use `AskUserQuestion` exactly once with the two options below. An audit reads the whole repository, so recommend background unless the focus is clearly narrow.
+  - `Wait for results`
+  - `Run in background`
+- Put the recommended option first and suffix its label with `(Recommended)`. For the background choice, add `--background` to the leading flags.
+- `--background` makes the companion start a separate process and return a job ID at once. Do not also use `run_in_background`.
 
 Argument handling:
 - Known value flags are `--base`, `--scope`, `--model`, `--effort` (low, medium, or high), `--cwd`, `--language` (aliases `-m` for model and `-C` for cwd); boolean flags are `--json`, `--wait`, `--background`. Preserve supported `--key=value` forms. Forward recognized options unchanged; the companion decides how they apply.
@@ -38,4 +44,5 @@ bun <safely-quoted-config-argument> --no-env-file <safely-quoted-path-to-grok-co
 ```
 
 - Give the `Bash` call a timeout of at least 600000 ms.
-- Return completed stdout faithfully. Report failure or timeout; continue conversations in Grok itself.
+- In the foreground, return completed stdout faithfully, together with diagnostic lines from stderr. Report failure or timeout, and do not do the audit yourself instead.
+- In the background, report the job ID and tell the user to check `/grok:status <job-id>` and then `/grok:result <job-id>`. Do not poll or wait for it in this turn.

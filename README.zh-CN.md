@@ -30,16 +30,22 @@ codex plugin add grok@kagayoi-grok
 
 ## 命令
 
-Claude Code 提供 `/grok:review`、`/grok:adversarial-review`、`/grok:audit`、`/grok:imagine`、`/grok:video`、`/grok:rescue`、`/grok:x` 和 `/grok:setup`。在 Codex 中，请选择对应的 `grok:source-command-<name>` skill。审查、审计和 X 搜索为只读；rescue 可以请求编辑。安装或认证失败时，请运行 `/grok:setup`。`/grok:setup` 还会显示可用模型、默认模型，以及套餐剩余额度（当 Grok 能提供时）。
+Claude Code 提供 `/grok:review`、`/grok:adversarial-review`、`/grok:audit`、`/grok:imagine`、`/grok:video`、`/grok:rescue`、`/grok:status`、`/grok:result`、`/grok:cancel`、`/grok:transfer`、`/grok:x` 和 `/grok:setup`。在 Codex 中，请选择对应的 `grok:source-command-<name>` skill。审查、审计和 X 搜索为只读；rescue 可以请求编辑。安装或认证失败时，请运行 `/grok:setup`。`/grok:setup` 还会显示可用模型、默认模型，以及套餐剩余额度（当 Grok 能提供时）。
 
-- `/grok:review --scope working-tree` 在 Windows 上审查本地更改（`auto` 和 `working-tree` 需要完整的安全快照，否则会失败）。在 macOS/Linux 上，对已提交的更改请使用 `--scope branch` 或 `--base <ref>`；未提交的更改不包含在 diff 中。
+- `/grok:review --scope working-tree` 审查未提交的更改。在 Windows 上，`auto` 和 `working-tree` 需要完整的安全快照，否则会失败。在 macOS/Linux 上，无法安全读取的文件（例如使用 Git content filter 的文件）会被排除，并在结果中列出。对已提交的更改请使用 `--scope branch` 或 `--base <ref>`。
 - `/grok:audit authentication` 将整个仓库的审计聚焦于特定主题。`/grok:rescue <task>` 用于委派任务。审查、对抗式审查和审计接受 `--language <BCP 47 tag>` 和 `--effort <low|medium|high>`。
 - `/grok:imagine <description>` 将生成的图像复制到工作区的 `grok-imagine/`，或复制到工作区内的 `--output <path>`。使用 `grok login` 时，会消耗订阅共享的每周使用额度。设置了 `XAI_API_KEY` 时，在传入 `--allow-api-billing` 之前会停止：API 图像按 xAI 的费率计费（`grok-imagine-image-2.0` 起价为 $0.04/张）。
 - `/grok:video --first-frame <path> <description>` 生成一个短视频（默认 8 秒、720p），并将 MP4 复制到工作区内的 `grok-video/` 或工作区内的 `--output <name>`。可用 `--duration <1-15>`, `--resolution <480p|720p>`, `--aspect <1:1|16:9|9:16|4:3|3:4|3:2|2:3>`, `--first-frame`, `--last-frame` 设置；帧图像须为工作区内文件的绝对路径。计费方式与 `/grok:imagine` 相同（包括 `--allow-api-billing`）。不会自动重新生成；若因 Zero Data Retention 设置被拒绝，请在 grok 中使用 `/privacy` 更改。 `--first-frame` 与 `--last-frame` 至少需要指定一个。
 
-每次调用都会在前台运行一个新的 Grok 会话并直接返回结果；如需继续对话，请在 Grok 本身中进行。不支持自动审查，以及原先的 status、result、cancel 和任务恢复命令。
-
 companion 应用只读权限允许列表，并检查 ACP 文件请求的路径；明确请求的写入任务可以修改工作区。它不是操作系统沙箱，也不保证完全的访问隔离，包括通过符号链接的访问。请在依赖 Grok 的输出和更改之前先进行检查。
+
+### 后台运行、恢复与移交
+
+- 默认在前台运行并直接返回结果。审查、对抗式审查、审计和 rescue 加上 `--background` 后会立即返回作业 ID。`/grok:status [job-id]` 显示进度（`--wait` 会等待作业结束），`/grok:result [job-id]` 显示回答，`/grok:cancel [job-id]` 停止作业。前台运行也会列出。
+- `/grok:rescue --resume [job-id] <task>` 在原来的 Grok 会话中继续同一仓库先前的 rescue 任务，`--fresh` 则重新开始。编辑权限不会从上一次运行继承。
+- `/grok:transfer [--source <claude-jsonl>]`（仅限 Claude Code）将当前的 Claude 对话交给新的 Grok 会话，并显示用于继续对话的 `grok --resume <session-id>` 命令。您和 Claude 写下的文字会发送给 xAI；工具的输入输出、思考过程和子代理的消息不包含在内。只能使用 `~/.claude/projects` 中的记录。
+- `/grok:setup --enable-review-gate`（仅限 Claude Code）会在 Claude 每次于此仓库停止时，让 Grok 审查上一轮工作。如果 Grok 发现问题，Claude 会继续一次以进行修复。默认关闭，每次审查都会消耗 Grok 额度。使用 `--disable-review-gate` 关闭。
+- 作业记录保存在仓库之外的插件数据目录中，每个仓库最多 50 条，包含回答和请求的前 96 个字符。Claude Code 会话结束时，会停止该会话正在运行的作业并删除其记录。
 
 ## MCP 服务器
 

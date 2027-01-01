@@ -36,7 +36,7 @@ bun plugins/grok/scripts/grok-companion.mjs help
 bun plugins/grok/scripts/grok-companion.mjs setup --json
 ```
 
-`setup` は実物の grok の導入と認証を確かめるだけ（生成はしない）。`review`・`audit`・`task`・`imagine`・`video` を driver なしで実行すると利用枠を使う。
+`setup` は実物の grok の導入と認証を確かめるだけ（生成はしない）。`review`・`audit`・`task`・`transfer`・`imagine`・`video` を driver なしで実行すると利用枠を使う。
 
 ## テスト
 

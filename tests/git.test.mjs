@@ -5,7 +5,7 @@ import path from "node:path";
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { collectReviewContext, ensureGitRepository, resolveReviewTarget } from "../plugins/grok/scripts/lib/git.mjs";
-import { grokFixtureEnv, initGitRepo as initBaseGitRepo, makeTempDir, removeTempFixture, run as runBase } from "./helpers.mjs";
+import { grokFixtureEnv, initGitRepo as initBaseGitRepo, makeTempDir, overridePlatform, removeTempFixture, run as runBase } from "./helpers.mjs";
 // 引数は常にシェルを通さず直接起動する（Windows の cmd.exe 経由は 1 回あたり約 100 ms かかるため）。
 const run = (command, args, options = {}) => runBase(command, args, { shell: false, ...options });
 // 出力文言の検証が実行環境の表示言語に左右されないよう、英語に固定する。
@@ -35,13 +35,7 @@ function initGitRepo(cwd) {
     }
     fs.cpSync(path.join(templateRepo, ".git"), path.join(cwd, ".git"), { recursive: true });
 }
-function workingTreeValue(operation) {
-    if (process.platform === "win32")
-        return operation();
-    assert.throws(operation, /Review incomplete/);
-    return null;
-}
-test("resolveReviewTarget falls back to branch diff when repo is clean on Windows; fails closed elsewhere", (t) => {
+test("resolveReviewTarget falls back to branch diff when repo is clean", (t) => {
     const cwd = makeTempDir();
     registerFixtureCleanup(t, cwd);
     initGitRepo(cwd);
@@ -52,9 +46,8 @@ test("resolveReviewTarget falls back to branch diff when repo is clean on Window
     fs.writeFileSync(path.join(cwd, "app.js"), "console.log('v2');\n");
     run("git", ["add", "app.js"], { cwd });
     run("git", ["commit", "-m", "change"], { cwd });
-    const target = workingTreeValue(() => resolveReviewTarget(cwd, {}));
-    if (target)
-        assert.equal(target.mode, "branch");
+    const target = resolveReviewTarget(cwd, {});
+    assert.equal(target.mode, "branch");
 });
 test("default branch names with special characters are passed to git literally", (t) => {
     const cwd = makeTempDir();
@@ -154,13 +147,7 @@ test("resolveReviewTarget requires an explicit base when no default branch can b
     mockGit(t, (sub) => (sub === "symbolic-ref" || sub === "show-ref" ? { status: 1 } : undefined));
     assert.throws(() => resolveReviewTarget(process.cwd(), { scope: "branch" }), (error) => {
         assert.match(error.message, /Unable to detect the repository default branch\. Pass --base <ref>/);
-        if (process.platform === "win32") {
-            assert.match(error.message, /--scope working-tree \(requires a complete safe snapshot\)/);
-        }
-        else {
-            assert.match(error.message, /committed changes; uncommitted changes are excluded/);
-            assert.doesNotMatch(error.message, /--scope working-tree/);
-        }
+        assert.match(error.message, /--scope working-tree/);
         return true;
     });
 });
@@ -180,7 +167,7 @@ test("repo scope audits the whole source from file listings and never reads a di
     // 監査コンテキストには差分もファイル内容も入れない。中身は Grok が自分で読む。
     assert.deepEqual(calls.filter(({ sub }) => ["diff", "show", "status"].includes(sub)), []);
 });
-test("collectReviewContext fails closed on an untracked nested repository in working tree review", (t) => {
+test("collectReviewContext does not silently drop an untracked nested repository", (t) => {
     const cwd = makeTempDir();
     registerFixtureCleanup(t, cwd);
     initGitRepo(cwd);
@@ -191,9 +178,15 @@ test("collectReviewContext fails closed on an untracked nested repository in wor
     fs.mkdirSync(nestedRepoDir, { recursive: true });
     initGitRepo(nestedRepoDir);
     const target = resolveReviewTarget(cwd, { scope: "working-tree" });
-    assert.throws(() => collectReviewContext(cwd, target), /Review incomplete/);
+    if (process.platform === "win32") {
+        assert.throws(() => collectReviewContext(cwd, target), /Review incomplete/);
+        return;
+    }
+    const context = collectReviewContext(cwd, target);
+    assert.deepEqual(context.omittedFiles, [{ path: ".claude/worktrees/agent-test/", reason: "nested-repository" }]);
+    assert.match(context.content, /agent-test\/: a nested git repository/);
 });
-test("collectReviewContext fails closed instead of crashing on an untracked broken symlink", (t) => {
+test("collectReviewContext does not follow or crash on an untracked broken symlink", (t) => {
     const cwd = makeTempDir();
     let link;
     t.after(() => {
@@ -235,9 +228,14 @@ test("collectReviewContext fails closed instead of crashing on an untracked brok
         throw error;
     }
     const target = resolveReviewTarget(cwd, { scope: "working-tree" });
-    assert.throws(() => collectReviewContext(cwd, target), /Review incomplete/);
+    if (process.platform === "win32") {
+        assert.throws(() => collectReviewContext(cwd, target), /Review incomplete/);
+        return;
+    }
+    // リンクは先をたどらず、リンク先の文字列だけを載せる。
+    assert.match(collectReviewContext(cwd, target).content, /new file mode 120000[\s\S]*\+missing-target/);
 });
-test("collectReviewContext includes complete tracked and untracked working tree evidence on Windows; fails closed elsewhere", (t) => {
+test("collectReviewContext includes complete tracked and untracked working tree evidence", (t) => {
     const cwd = makeTempDir();
     registerFixtureCleanup(t, cwd);
     initGitRepo(cwd);
@@ -250,12 +248,10 @@ test("collectReviewContext includes complete tracked and untracked working tree 
     fs.writeFileSync(path.join(cwd, "b.js"), 'export const value = "TRACKED_MARKER_B";\n');
     fs.writeFileSync(path.join(cwd, "new-risk.js"), 'export const value = "UNTRACKED_RISK_MARKER";\n');
     const target = resolveReviewTarget(cwd, { scope: "working-tree" });
-    const context = workingTreeValue(() => collectReviewContext(cwd, target));
-    if (context) {
-        assert.equal(context.inputMode, "inline-diff");
-        for (const marker of ["TRACKED_MARKER_A", "TRACKED_MARKER_B", "UNTRACKED_RISK_MARKER"])
-            assert.match(context.content, new RegExp(marker));
-    }
+    const context = collectReviewContext(cwd, target);
+    assert.equal(context.inputMode, "inline-diff");
+    for (const marker of ["TRACKED_MARKER_A", "TRACKED_MARKER_B", "UNTRACKED_RISK_MARKER"])
+        assert.match(context.content, new RegExp(marker));
 });
 test("collectReviewContext fails closed when untracked content exceeds the aggregate cap", (t) => {
     const cwd = makeTempDir();
@@ -283,7 +279,14 @@ test("Git safety: every internal call suppresses config execution and diff drive
                 collectReviewContext(process.cwd(), { mode, baseRef: "main" }, { includeDiff });
             }
         }
-        assert.throws(() => collectReviewContext(process.cwd(), { mode: "working-tree" }), /Review incomplete/);
+        // Windows の収集の経路。ほかの OS の経路は worktree.test.mts で実際の git を使って確かめる。
+        const restorePlatform = overridePlatform("win32");
+        try {
+            assert.throws(() => collectReviewContext(process.cwd(), { mode: "working-tree" }), /Review incomplete/);
+        }
+        finally {
+            restorePlatform();
+        }
         assert.ok(calls.length > 20);
         for (const { args, options } of calls) {
             assert.deepEqual(args.slice(0, 13), ["--no-pager", "--no-optional-locks", "--no-lazy-fetch", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "-c", "format.pretty=medium", "-c", "log.diffMerges=off", "-c", "diff.submodule=short"]);

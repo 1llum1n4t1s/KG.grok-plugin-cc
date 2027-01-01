@@ -30,16 +30,22 @@ codex plugin add grok@kagayoi-grok
 
 ## コマンド
 
-Claude Code では `/grok:review`、`/grok:adversarial-review`、`/grok:audit`、`/grok:imagine`、`/grok:video`、`/grok:rescue`、`/grok:x`、`/grok:setup` を使います。Codex では対応する `grok:source-command-<name>` スキルを選びます。レビュー・監査・X 検索は読み取り専用です。rescue は編集も依頼できます。インストールや認証に失敗したら `/grok:setup` を実行してください。`/grok:setup` は、使えるモデルの一覧、既定のモデル、プランの残り枠（Grok が返せるとき）も表示します。
+Claude Code では `/grok:review`、`/grok:adversarial-review`、`/grok:audit`、`/grok:imagine`、`/grok:video`、`/grok:rescue`、`/grok:status`、`/grok:result`、`/grok:cancel`、`/grok:transfer`、`/grok:x`、`/grok:setup` を使います。Codex では対応する `grok:source-command-<name>` スキルを選びます。レビュー・監査・X 検索は読み取り専用です。rescue は編集も依頼できます。インストールや認証に失敗したら `/grok:setup` を実行してください。`/grok:setup` は、使えるモデルの一覧、既定のモデル、プランの残り枠（Grok が返せるとき）も表示します。
 
-- `/grok:review --scope working-tree` は Windows でローカル変更をレビューします（`auto` と `working-tree` は安全なスナップショットを完全に取得できることが条件で、取得できなければ失敗します）。macOS/Linux ではコミット済みの変更に `--scope branch` または `--base <ref>` を使います。未コミット変更は差分に含まれません。
+- `/grok:review --scope working-tree` は未コミットの変更をレビューします。Windows の `auto` と `working-tree` は安全なスナップショットを完全に取得できることが条件で、取得できなければ失敗します。macOS/Linux では、Git の content filter を使うファイルなど安全に読めないものを除き、結果に一覧で示します。コミット済みの変更には `--scope branch` または `--base <ref>` を使います。
 - `/grok:audit authentication` はリポジトリ全体の監査を絞り込みます。`/grok:rescue <task>` はタスクを委任します。レビュー・敵対的レビュー・監査には `--language <BCP 47 tag>` と `--effort <low|medium|high>` を指定できます。
 - `/grok:imagine <description>` は生成した画像をワークスペース内の `grok-imagine/`、またはワークスペース内の `--output <path>` へコピーします。`grok login` ではサブスクリプションの共有週間利用枠を使います。`XAI_API_KEY` があるときは、`--allow-api-billing` を付けるまで停止します。API の画像は xAI の料金で課金されます（`grok-imagine-image-2.0` は $0.04/img から）。
 - `/grok:video --first-frame <path> <description>` は短い動画を 1 本（既定は 8 秒・720p）生成し、MP4 をワークスペース内の `grok-video/`、またはワークスペース内の `--output <name>` へコピーします。`--duration <1-15>`, `--resolution <480p|720p>`, `--aspect <1:1|16:9|9:16|4:3|3:4|3:2|2:3>`, `--first-frame`, `--last-frame` で指定でき、フレーム画像はワークスペース内のファイルを絶対パスで渡します。課金の扱いは `/grok:imagine` と同じで、`--allow-api-billing` も同様です。自動では作り直しません。Zero Data Retention の設定で拒否された場合は、grok の `/privacy` で変更してください。 `--first-frame` か `--last-frame` のどちらかは必須です。
 
-各実行は新しい Grok セッションを前景で開始し、その結果を直接返します。会話の続きは Grok 本体で行ってください。自動レビューと旧 status・result・cancel・タスク再開コマンドは利用できません。
-
 companion は読み取り専用の権限を許可リストで判定し、ACP のファイル要求のパスを検査します。明示的に編集を依頼したタスクはワークスペースを変更できます。OS サンドボックスではなく、symlink 経由を含む完全なアクセス隔離は保証しません。結果と変更を確認してから利用してください。
+
+### 背景実行・再開・引き継ぎ
+
+- 通常は前景で実行し、結果を直接返します。レビュー・敵対的レビュー・監査・rescue に `--background` を付けると、すぐにジョブ ID を返します。`/grok:status [job-id]` で進み具合（`--wait` で終わるまで待機）、`/grok:result [job-id]` で回答を確認し、`/grok:cancel [job-id]` で止めます。前景の実行も一覧に載ります。
+- `/grok:rescue --resume [job-id] <task>` は、同じリポジトリの以前の rescue を、その Grok セッションで続けます。`--fresh` は新しく始めます。編集の許可は前回から引き継ぎません。
+- `/grok:transfer [--source <claude-jsonl>]`（Claude Code のみ）は、今の Claude の会話を新しい Grok セッションに渡し、続きを始める `grok --resume <session-id>` を表示します。利用者と Claude の文章は xAI へ送られます。ツールの入出力・思考・サブエージェントの発言は含めません。使えるのは `~/.claude/projects` の中の記録だけです。
+- `/grok:setup --enable-review-gate`（Claude Code のみ）を実行すると、このリポジトリで Claude が応答を終えるたびに、直前の作業を Grok がレビューします。問題が見つかると、Claude は一度だけ続けて直します。既定は無効です。レビューのたびに Grok の利用枠を使います。`--disable-review-gate` で無効に戻します。
+- ジョブの記録は、リポジトリの外にあるプラグインのデータ領域へ、リポジトリごとに 50 件まで保存します。回答と、依頼文の先頭 96 文字を含みます。Claude Code のセッションが終わると、そのセッションの実行中のジョブを止め、記録を削除します。
 
 ## MCP サーバー
 

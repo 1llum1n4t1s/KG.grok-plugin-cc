@@ -11,7 +11,7 @@ export const MODEL_ALIASES = { reasoning: "grok-4.20-0309-reasoning", multi: "gr
 // 両方をこの 1 つの定義から導出し、片方だけ更新される食い違いを防ぐ。
 export const SHORT_ALIASES = { C: "cwd", m: "model" };
 export function resolveModel(value) { return MODEL_ALIASES[value] ?? value; }
-export function parseCompanionArgs(argv, values, booleans, lists = []) {
+export function parseCompanionArgs(argv, values, booleans, lists = [], optionalValues = {}) {
     // 旧ホストは `--language ja --wait "focus"` のような生の引数列を 1 引数で渡すため、
     // 先頭語がこのコマンドの既知オプションである単一引数だけ互換分割する。
     // 通常の依頼文・focus（`- [ ] 箇条書き` など `-` で始まる文も含む）を 1 引数で受けた場合は
@@ -19,11 +19,21 @@ export function parseCompanionArgs(argv, values, booleans, lists = []) {
     const known = new Set([...values, ...booleans, ...lists].map(name => `--${name}`).concat(Object.keys(SHORT_ALIASES).map(name => `-${name}`)));
     const firstWord = argv.length === 1 ? (argv[0].trimStart().split(/\s/, 1)[0] ?? "").replace(/=.*$/s, "") : "";
     const args = argv.length === 1 && known.has(firstWord) ? splitRawArgumentString(argv[0]) : argv;
-    const parsed = parseArgs(args, { valueOptions: values, booleanOptions: booleans, listOptions: lists, aliasMap: SHORT_ALIASES, stopAtFirstPositional: true });
+    const parsed = parseArgs(args, { valueOptions: values, booleanOptions: booleans, listOptions: lists, aliasMap: SHORT_ALIASES, optionalValues, stopAtFirstPositional: true });
     // オプション以外が `--help` / `-h` だけのときに限りヘルプの要求とみなす。
     // 後ろに本文が続くとき（`--help の説明を直して` など）と `--` の後ろは本文のまま扱う。
     const help = parsed.positionals.length === 1 && ["--help", "-h"].includes(parsed.positionals[0]) && args.at(-2) !== "--";
     return { ...parsed, help };
+}
+/** status・result・cancel の引数。本文を取らないので、コマンド定義が 1 引数で渡した列も分け、id の前後どちらのオプションも受け取る。 */
+export function parseJobArgs(argv, values, booleans) {
+    const args = argv.length === 1 ? splitRawArgumentString(argv[0]) : argv;
+    const { options, positionals } = parseArgs(args, { valueOptions: values, booleanOptions: booleans, aliasMap: SHORT_ALIASES });
+    const help = positionals.some((value) => value === "--help" || value === "-h");
+    const unexpected = positionals.find((value, index) => index > 0 || value.startsWith("-"));
+    if (unexpected && !help)
+        throw new Error(t("cli.unexpected_argument", { argument: unexpected }));
+    return { options, reference: positionals[0] ?? "", help };
 }
 export function setupGuidance(status, platform = process.platform) {
     if (status.reason === "grok-missing") {
@@ -40,10 +50,12 @@ export function setupGuidance(status, platform = process.platform) {
         return t("diag.auth_rejected");
     return null;
 }
+export const gateLabel = (enabled) => enabled ? t("job.gate_enabled") : t("job.gate_disabled");
 // setup の出力（--json は整形済みレポート、通常は 1 行目の結果と補足行）と、失敗扱いにするかを決める。
-export function setupOutput(status, json, platform = process.platform) {
+// reviewGate は、このワークスペースの停止時レビューの状態。
+export function setupOutput(status, json, platform = process.platform, reviewGate = null) {
     const guidance = setupGuidance(status, platform);
-    const report = { ...status, ...(guidance ? { guidance } : {}) };
+    const report = { ...status, ...(guidance ? { guidance } : {}), ...(reviewGate ? { reviewGateEnabled: reviewGate.enabled, reviewGateChanged: reviewGate.changed } : {}) };
     const missingDetail = missingGrokDetail(status.availability);
     const failure = status.detail ?? (missingDetail ? `${status.reason} (${missingDetail})` : status.reason);
     const message = status.authenticated && !status.turnStopUnconfirmed ? t("setup.authenticated", { method: status.method }) : status.authenticated ? t("setup.incomplete") : t("setup.failed", { detail: failure });
@@ -56,6 +68,8 @@ export function setupOutput(status, json, platform = process.platform) {
     if (status.authenticated && status.planUsage) {
         details.push(status.planUsage.available ? `${t("setup.plan_usage")}\n${status.planUsage.text}` : t("setup.plan_usage_unavailable"));
     }
+    if (reviewGate)
+        details.push(gateLabel(reviewGate.enabled));
     const text = json ? JSON.stringify(report, null, 2) : [message, ...(status.turnStopUnconfirmed ? [t("diag.stop_unconfirmed")] : []), ...(guidance ? [guidance] : []), ...details].join("\n");
     return { text, failed: !status.authenticated || Boolean(status.turnStopUnconfirmed) };
 }

@@ -1,7 +1,7 @@
-import { emitProgress, NEWEST_DEFAULT, selectDefaultModel, startSession } from "./session-config.mjs";
+import { emitProgress, NEWEST_DEFAULT, resumeSession, selectDefaultModel, startSession } from "./session-config.mjs";
 export { EFFORT_NOT_APPLIED } from "./session-config.mjs";
 import { runAndClose } from "./owned-client.mjs";
-import { STOP_REQUEST_EVENT } from "./stop-request.mjs";
+import { isStopRequested, STOP_REQUEST_EVENT } from "./stop-request.mjs";
 /**
  * Grok Build を ACP 越しに動かすランタイム層。
  *
@@ -16,7 +16,7 @@ import { STOP_REQUEST_EVENT } from "./stop-request.mjs";
  *     タイマーで打ち切っていた。ACP の `session/prompt` はターン終了時に
  *     stopReason を伴って解決するため、その推測機構は不要になり削除した。
  *   - `externalAgentConfig/import`（Claude セッションの取り込み）に相当する
- *     機能が Grok に無いため、importExternalAgentSession は移植していない。
+ *     機能が Grok に無いため、会話の文章を 1 回の依頼として新しいセッションへ渡す（transfer.mts）。
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -181,6 +181,8 @@ function createTurnCollector(sessionId, options = {}) {
         onProgress: options.onProgress ?? null,
         /** エージェントの最終回答本文（チャンクを連結したもの）。 */
         agentMessage: "",
+        /** 最後のツール呼び出しより後の発話。ツールを呼ばなければ null。 */
+        messageAfterTools: null,
         /**
          * 思考サマリの生バッファ。
          * agent_thought_chunk はトークン単位の断片で届くため、ここへ連結してから
@@ -213,8 +215,10 @@ function createTurnCollector(sessionId, options = {}) {
         if (method !== "session/update") {
             return;
         }
-        const update = message.params?.update;
-        if (!update) {
+        const params = message.params;
+        const update = params?.update;
+        // 再開したセッションの過去の発言が遅れて届いても、今回の回答に混ぜない。
+        if (!update || [params, update].some((part) => part._meta?.isReplay === true)) {
             return;
         }
         options.onUpdate?.(update);
@@ -222,6 +226,8 @@ function createTurnCollector(sessionId, options = {}) {
             case "agent_message_chunk": {
                 const text = update.content?.text ?? "";
                 state.agentMessage += text;
+                if (state.messageAfterTools !== null)
+                    state.messageAfterTools += text;
                 return;
             }
             case "agent_thought_chunk": {
@@ -229,6 +235,7 @@ function createTurnCollector(sessionId, options = {}) {
                 return;
             }
             case "tool_call": {
+                state.messageAfterTools = "";
                 const title = update.title ?? update.toolCallId;
                 state.toolCalls.set(update.toolCallId, { title, status: update.status ?? "pending" });
                 emitProgress(state.onProgress, `Tool: ${shortenText(title, 60)}`, "running", { sessionId });
@@ -283,7 +290,9 @@ function splitReasoningSections(buffer) {
  * ACP クライアントを開いて処理を実行し、必ず閉じる。
  */
 async function withGrok(cwd, handler, options = {}) {
-    const client = await GrokAcpClient.connectForeground(cwd, options);
+    const client = await GrokAcpClient.connectForeground(cwd, {
+        ...options, onAgentOwner: (agentPid) => emitProgress(options.onProgress, agentPid === null ? "Starting Grok." : "Grok started.", "starting", { agentPid })
+    });
     return runAndClose(client, handler);
 }
 /**
@@ -301,9 +310,13 @@ async function runPrompt(client, sessionId, promptText, options = {}) {
     let promptAttempted = false;
     let promptRequestId = null;
     // 応答後の停止要求で結果を失わないよう、登録は外さない（外すと preload が companion を即座に終了させる）。
-    process.on(STOP_REQUEST_EVENT, () => stop.abort(new Error(t("err.run_stopped"))));
+    const interrupt = () => stop.abort(new Error(t("err.run_stopped")));
+    process.on(STOP_REQUEST_EVENT, interrupt);
+    // セッションの準備中などに求められていた分は、送信せずに終える。
+    if (isStopRequested())
+        interrupt();
     try {
-        promptAttempted = true;
+        promptAttempted = !stop.signal.aborted;
         promptRequestId = client.nextId;
         const response = await client.request("session/prompt", { sessionId, prompt: [{ type: "text", text: promptText }] }, { signal: stop.signal });
         const evidence = getAcpPromptSuccessEvidence(response, client);
@@ -516,7 +529,7 @@ export async function getGrokAuthStatus(cwd, options = {}) {
  * Grok の起動可否を確かめ、未導入・非対応版なら案内付きで失敗させる。
  * レビューとタスクの入口で同じ検査と文言を使うための補助。
  */
-function requireGrokAvailability(cwd, env) {
+export function requireGrokAvailability(cwd, env = process.env) {
     const availability = getGrokAvailability(cwd, env);
     if (!availability.available) {
         throw new Error(grokMissingMessage(availability));
@@ -577,10 +590,13 @@ function prepareRun(cwd, options, requirePrompt = false) {
     const { permissionDenials, onDenied } = createPermissionDenialLog();
     return { env, availability, prompt, model, permissionDenials, onDenied };
 }
-/** セッションを開始して準備完了を通知する。外部 MCP は呼ばせない（Grok は既定でグローバル MCP 設定を拾い、余計なトークンを使うため）。 */
+/** セッションを開始または再開して準備完了を通知する。外部 MCP は呼ばせない（Grok は既定でグローバル MCP 設定を拾い、余計なトークンを使うため）。 */
 async function openSession(client, cwd, options, model, label, effort) {
     emitProgress(options.onProgress, `Starting Grok ${label} session.`, "starting");
-    const session = await startSession(client, cwd, { model, defaultModel: DEFAULT_MODEL, effort, onProgress: options.onProgress, mcpServers: [] });
+    const sessionOptions = { model, defaultModel: DEFAULT_MODEL, effort, onProgress: options.onProgress, mcpServers: [] };
+    const session = options.resumeSessionId
+        ? await resumeSession(client, cwd, options.resumeSessionId, sessionOptions)
+        : await startSession(client, cwd, sessionOptions);
     const sessionId = session.sessionId;
     emitProgress(options.onProgress, `Session ready (${sessionId}).`, "starting", { sessionId });
     return { session, sessionId };
@@ -635,7 +651,7 @@ export async function runGrokReview(cwd, options = {}) {
             promptNotSent: turnState.promptNotSent,
             stderr: cleanGrokStderr(client.stderr)
         };
-    }, { grokBin: availability.bin, env, readOnly: true,
+    }, { grokBin: availability.bin, env, onProgress: options.onProgress, readOnly: true,
         permissionHandler: createReviewPermissionHandler(cwd, options.onProgress, onDenied), onWriteDenied: onDenied });
 }
 /**
@@ -750,8 +766,8 @@ export async function runGrokTurn(cwd, options = {}) {
             client.setPermissionHandler(createAllowAllPermissionResponder());
         }
         const turnState = await runPrompt(client, sessionId, options.readOnly ? buildReadOnlyTaskPrompt(prompt) : prompt, { onProgress: options.onProgress });
-        return buildTurnResult(turnState, { session, sessionId, model, permissionDenials, client });
-    }, { grokBin: availability.bin, env, readOnly: Boolean(options.readOnly),
+        return { ...buildTurnResult(turnState, { session, sessionId, model, permissionDenials, client }), messageAfterTools: turnState.messageAfterTools };
+    }, { grokBin: availability.bin, env, onProgress: options.onProgress, readOnly: Boolean(options.readOnly),
         ...(options.readOnly ? { permissionHandler: createReviewPermissionHandler(cwd, options.onProgress, onDenied), onWriteDenied: onDenied } : {}) });
 }
 /**
@@ -800,7 +816,7 @@ async function runGrokMedia(cwd, options, label) {
             imagePaths: [...imagePaths],
             toolFailureText: failureTexts.join("\n")
         };
-    }, { grokBin: availability.bin, env, readOnly: true,
+    }, { grokBin: availability.bin, env, onProgress: options.onProgress, readOnly: true,
         permissionHandler: (label === "video" ? createVideoPermissionHandler : createImaginePermissionHandler)(options.onProgress, onDenied), onWriteDenied: onDenied });
 }
 /**

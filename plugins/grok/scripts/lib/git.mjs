@@ -3,7 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { t } from "./i18n.mjs";
 import { formatCommandFailure, runCommand } from "./process.mjs";
+import { withoutOwnState } from "./state.mjs";
 import { windowsHelperPath } from "./windows-helper.mjs";
+import { collectWorktreeReview } from "./worktree.mjs";
 import { READ_ONLY_GIT_GLOBAL_ARGS, buildReadOnlyGitArgs, buildReplacementPatch, displayPath, escapeFormatControls, findBranchComparisonProblem, isSafeSnapshotPathList, parseAttributeRecords, parseHeadRecords, parseIndexRecords, parseSnapshotConfig, readOnlyGitViolation, toGitCleanForm } from "./git-parse.mjs";
 export { READ_ONLY_GIT_GLOBAL_ARGS };
 const DEFAULT_INLINE_DIFF_MAX_FILES = 2;
@@ -220,18 +222,17 @@ export function detectDefaultBranch(cwd) {
             return `origin/${candidate}`;
         }
     }
-    throw new Error(t(process.platform === "win32" ? "err.git_default_branch_undetected_win" : "err.git_default_branch_undetected"));
+    throw new Error(t("err.git_default_branch_undetected"));
 }
 export function getCurrentBranch(cwd) {
     return gitChecked(cwd, ["branch", "--show-current"]).stdout.trim() || "HEAD";
 }
 export function getWorkingTreeState(cwd) {
-    return collectWorkingTreeSnapshot(cwd).state;
+    return collectUncommittedChanges(ensureGitRepository(cwd), DEFAULT_INLINE_DIFF_MAX_BYTES).state;
 }
 // reason は辞書キー（err.snapshot_*）のリテラルを渡す。i18n テストの走査がキー参照を拾えるようにするため。
 function incompleteSnapshot(reasonKey) {
-    const guidance = process.platform === "win32" ? "" : ` ${t("err.snapshot_guidance_non_windows")}`;
-    return new Error(`${t("err.review_incomplete", { reason: t(reasonKey) })}${guidance}`);
+    return new Error(t("err.review_incomplete", { reason: t(reasonKey) }));
 }
 function nulRecords(output) {
     if (output && (!output.endsWith("\0") || output.includes("\ufffd")))
@@ -248,7 +249,7 @@ function workingTreeMetadata(repoRoot, options = {}) {
         throw incompleteSnapshot("err.snapshot_object_format");
     const indexText = gitChecked(repoRoot, ["ls-files", "--stage", "-v", "-z"], listing).stdout;
     const headText = gitChecked(repoRoot, ["ls-tree", "-r", "-z", "HEAD"], listing).stdout;
-    const untrackedText = gitChecked(repoRoot, ["ls-files", "--others", "--exclude-standard", "-z"], listing).stdout;
+    const untracked = withoutOwnState(repoRoot, nulRecords(gitChecked(repoRoot, ["ls-files", "--others", "--exclude-standard", "-z"], listing).stdout));
     const config = git(repoRoot, ["config", "--null", "--get-regexp", "^core\\.(autocrlf|eol|filemode|symlinks|ignorestat)$"], listing);
     if (config.status !== 0 && !(config.status === 1 && !config.stdout && !config.stderr))
         throw incompleteSnapshot("err.snapshot_config_lookup");
@@ -267,7 +268,6 @@ function workingTreeMetadata(repoRoot, options = {}) {
     if (!parsedHead.ok)
         throw incompleteSnapshot("err.snapshot_head_entry");
     const { headFiles } = parsedHead;
-    const untracked = nulRecords(untrackedText);
     const paths = listUniqueFiles([...index.keys()], untracked);
     validateSnapshotPaths(listUniqueFiles([...headFiles.keys()], paths));
     if (paths.length > MAX_REPO_LISTING_ENTRIES || new Set(untracked).size !== untracked.length || untracked.some((name) => index.has(name)))
@@ -281,7 +281,7 @@ function workingTreeMetadata(repoRoot, options = {}) {
         throw incompleteSnapshot(parsedAttributes.reason === "attributes_invalid" ? "err.snapshot_attributes_invalid" : "err.snapshot_attributes_unsupported");
     const { rawPaths } = parsedAttributes;
     return { objectFormat, index, headFiles, untracked, paths, autoCrlf, rawPaths,
-        identity: JSON.stringify([head.stdout, objectFormat, indexText, headText, untrackedText, config.stdout, attributes]) };
+        identity: JSON.stringify([head.stdout, objectFormat, indexText, headText, untracked, config.stdout, attributes]) };
 }
 function immutableBlob(repoRoot, oid, objectFormat, cache, options = {}) {
     if (cache.entries.has(oid))
@@ -383,8 +383,8 @@ export function collectWorkingTreeSnapshot(cwd, options = {}) {
     };
     return { files: entries, state, buildDiffs };
 }
-function captureWorkingTreeReviewSnapshot(cwd, options = {}) {
-    return buildWorkingTreeReviewSnapshot(collectWorkingTreeSnapshot(cwd, options.repoRoot ? { repoRoot: options.repoRoot } : {}), options);
+function collectUncommittedChanges(repoRoot, maxInlineDiffBytes) {
+    return process.platform === "win32" ? collectWorkingTreeSnapshot(repoRoot, { repoRoot }) : collectWorktreeReview(repoRoot, maxInlineDiffBytes);
 }
 /**
  * 取得済みの完全 snapshot からレビュー用の差分本文を組み立てる。
@@ -458,8 +458,8 @@ export function resolveReviewTarget(cwd, options = {}) {
             explicit: true
         };
     }
-    // getWorkingTreeState と同じ完全 snapshot を取り、dirty なら収集側で 1 回だけ再利用する。
-    const snapshot = collectWorkingTreeSnapshot(cwd);
+    // 完全な snapshot を取り、dirty なら収集側で 1 回だけ再利用する。
+    const snapshot = collectUncommittedChanges(repoRoot, normalizeMaxInlineDiffBytes(options.maxInlineDiffBytes));
     if (snapshot.state.isDirty) {
         const target = {
             mode: "working-tree",
@@ -474,7 +474,9 @@ export function resolveReviewTarget(cwd, options = {}) {
         mode: "branch",
         label: `branch diff against ${detectedBase}`,
         baseRef: detectedBase,
-        explicit: false
+        explicit: false,
+        // 変わったかどうかを確かめられないファイルがあったので、コミット済みの差分だけを見たことと合わせて知らせる。
+        ...("omittedFiles" in snapshot && snapshot.omittedFiles.length ? { omittedFiles: snapshot.omittedFiles } : {})
     };
 }
 function formatSection(title, body) {
@@ -517,7 +519,7 @@ function formatCappedListing(entries) {
 function collectRepoContext(cwd) {
     const listingOptions = { maxBuffer: MAX_FILE_LISTING_BYTES };
     const trackedFiles = splitNulPaths(gitChecked(cwd, ["ls-files", "-z"], listingOptions).stdout);
-    const untrackedFiles = splitNulPaths(gitChecked(cwd, ["ls-files", "--others", "--exclude-standard", "-z"], listingOptions).stdout);
+    const untrackedFiles = withoutOwnState(cwd, splitNulPaths(gitChecked(cwd, ["ls-files", "--others", "--exclude-standard", "-z"], listingOptions).stdout));
     const logOutput = git(cwd, ["log", "--oneline", "--decorate", "-n", "15"]).stdout.trim();
     return {
         mode: "repo",
@@ -550,6 +552,7 @@ export function collectReviewContext(cwd, target, options = {}) {
     let details;
     let includeDiff;
     let diffBytes;
+    let omittedFiles = target.omittedFiles ?? [];
     if (target.mode === "repo") {
         const repoDetails = collectRepoContext(repoRoot);
         return {
@@ -567,10 +570,10 @@ export function collectReviewContext(cwd, target, options = {}) {
     if (target.mode === "working-tree") {
         // 自動スコープの resolve 時に取った snapshot があれば取り直さない。明示 --scope working-tree や
         // 手組みの target では snapshot が無いので、従来どおりここで取得する。
-        const resolved = takeResolvedWorkingTreeSnapshot(target, repoRoot);
-        const snapshot = resolved
-            ? buildWorkingTreeReviewSnapshot(resolved, { maxInlineDiffBytes })
-            : captureWorkingTreeReviewSnapshot(repoRoot, { maxInlineDiffBytes, repoRoot });
+        const changes = takeResolvedWorkingTreeSnapshot(target, repoRoot) ?? collectUncommittedChanges(repoRoot, maxInlineDiffBytes);
+        const snapshot = "context" in changes ? changes : buildWorkingTreeReviewSnapshot(changes, { maxInlineDiffBytes });
+        if ("omittedFiles" in changes)
+            omittedFiles = changes.omittedFiles;
         const state = snapshot.state;
         diffBytes = Buffer.byteLength(snapshot.context);
         includeDiff = true;
@@ -603,6 +606,7 @@ export function collectReviewContext(cwd, target, options = {}) {
         diffBytes,
         inputMode: includeDiff ? "inline-diff" : "self-collect",
         collectionGuidance: buildAdversarialCollectionGuidance({ includeDiff, comparison: details.comparison }),
+        ...(omittedFiles.length ? { omittedFiles } : {}),
         ...details
     };
 }

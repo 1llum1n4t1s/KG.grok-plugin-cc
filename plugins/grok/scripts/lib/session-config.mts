@@ -5,7 +5,7 @@
  */
 import { t } from "./i18n.mjs";
 
-export type ProgressUpdate = { message: string; phase: string | null; sessionId?: string | null; kind?: string };
+export type ProgressUpdate = { message: string; phase: string | null; sessionId?: string | null; kind?: string; agentPid?: number | null };
 export type ProgressReporter = (update: string | ProgressUpdate) => void;
 export interface SessionOptions {
   effort?: string;
@@ -275,6 +275,23 @@ export async function startSession(client, cwd, options: SessionOptions = {}) {
     mcpServers: options.mcpServers ?? []
   });
 
+  return configureSession(client, response, cwd, options);
+}
+
+/**
+ * 保存済みのセッションを続ける。
+ * `session/load` は過去の発言を通知で送り直すので、呼び出し側は通知を受け取る前に呼ぶ。
+ * 応答にモデル一覧が無い版では `initialize` の一覧を使う。そこにある現在値は新しいセッションのものなので使わず、
+ * 新しいセッションと同じ規則で選んだモデルを必ず設定する。
+ */
+export async function resumeSession(client, cwd, sessionId: string, options: SessionOptions = {}) {
+  const loaded = await client.request("session/load", { sessionId, cwd, mcpServers: options.mcpServers ?? [] });
+  const initial = client.initializeResult?._meta?.modelState;
+  const models = loaded?.models ?? (initial ? { availableModels: initial.availableModels } : undefined);
+  return configureSession(client, { ...loaded, sessionId, models }, cwd, options);
+}
+
+async function configureSession(client, response, cwd, options: SessionOptions) {
   // session/new が返す currentModelId は差し替え前の値なので、実効モデルを別に持つ。
   const applied = await applyRequestedModel(client, response, options, cwd);
   const effectiveModel = applied.model;

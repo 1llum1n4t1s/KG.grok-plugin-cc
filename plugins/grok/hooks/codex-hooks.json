@@ -1,0 +1,4 @@
+{
+  "description": "Grok Companion registers no hooks for Codex.",
+  "hooks": {}
+}

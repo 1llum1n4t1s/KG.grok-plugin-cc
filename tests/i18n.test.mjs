@@ -63,7 +63,7 @@ describe("dictionary files", () => {
 });
 function usedKeys() {
     const sources = fs.readdirSync(scriptsDirectory, { recursive: true }).filter(file => file.endsWith(".mts")).sort().map(file => fs.readFileSync(path.join(scriptsDirectory, file), "utf8")).join("\n");
-    return new Set([...sources.matchAll(/"((?:cli|setup|diag|review|render|imagine|video|err)\.[a-z_.]+)"/g)].map(match => match[1]));
+    return new Set([...sources.matchAll(/"((?:cli|setup|diag|review|render|imagine|video|err|job|transfer|gate)\.[a-z_.]+)"/g)].map(match => match[1]));
 }
 describe("matchLanguageTag", () => {
     const matched = [
@@ -176,11 +176,11 @@ describe("companion processes", () => {
     it("help follows GROK_PLUGIN_LANGUAGE", () => {
         const japanese = help({ GROK_PLUGIN_LANGUAGE: "ja" });
         assert.equal(japanese.status, 0, japanese.stderr);
-        assert.match(japanese.stdout, /^使い方: grok-companion\.mjs <setup\|review\|adversarial-review\|audit\|task\|imagine\|video>/);
+        assert.match(japanese.stdout, /^使い方: grok-companion\.mjs <setup\|review\|adversarial-review\|audit\|task\|transfer\|imagine\|video\|status\|result\|cancel>/);
     });
     const missing = path.join(scriptsDirectory, "no-such-grok-binary");
     const task = (language) => spawnSync(process.execPath, [companion, "task", "inspect"], {
-        encoding: "utf8", timeout: 15000, cwd: os.tmpdir(), env: { ...process.env, GROK_PLUGIN_LANGUAGE: language, GROK_BIN: missing }
+        encoding: "utf8", timeout: 15000, cwd: os.tmpdir(), env: { ...process.env, GROK_PLUGIN_LANGUAGE: language, GROK_BIN: missing, GROK_COMPANION_NO_RECORD: "1" }
     });
     it("the missing-Grok error in Japanese shares the install commands", () => {
         const japanese = task("ja");

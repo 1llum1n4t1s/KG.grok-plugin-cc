@@ -7,8 +7,9 @@ import { t } from "./i18n.mjs";
  * 本文中に書いた `--write` のような語がフラグとして解釈され、
  * 読み取り専用のつもりの実行が書き込み許可へ昇格してしまう。
  * `listOptions` は繰り返し指定できる値付きオプションで、指定順の配列になる。
+ * `optionalValues` は値を省ける真偽オプション。次の語が形に合うときだけ値として取り、合わなければ本文の始まりとして残す。
  */
-export function parseArgs<V extends string = string, B extends string = string, L extends string = never>(argv: string[], config: { valueOptions?: V[]; booleanOptions?: B[]; listOptions?: L[]; aliasMap?: Record<string, string>; stopAtFirstPositional?: boolean } = {}) {
+export function parseArgs<V extends string = string, B extends string = string, L extends string = never>(argv: string[], config: { valueOptions?: V[]; booleanOptions?: B[]; listOptions?: L[]; aliasMap?: Record<string, string>; optionalValues?: Record<string, RegExp>; stopAtFirstPositional?: boolean } = {}) {
   const valueOptions = new Set<string>(config.valueOptions ?? []);
   const listOptions = new Set<string>(config.listOptions ?? []);
   const booleanOptions = new Set<string>(config.booleanOptions ?? []);
@@ -50,6 +51,18 @@ export function parseArgs<V extends string = string, B extends string = string, 
       const rawKey = token.slice(2, separator === -1 ? undefined : separator);
       const inlineValue = separator === -1 ? undefined : token.slice(separator + 1);
       const key = aliasMap[rawKey] ?? rawKey;
+
+      const valuePattern = config.optionalValues?.[key];
+      // 値を書き忘れた指定を、値の無い指定として扱わない。
+      if (valuePattern && inlineValue === "") throw new Error(t("cli.missing_value", { option: `--${rawKey}` }));
+      if (valuePattern && inlineValue === undefined && valuePattern.test(argv[index + 1] ?? "")) {
+        options[key] = argv[index += 1];
+        continue;
+      }
+      if (valuePattern && inlineValue !== undefined && !["true", "false"].includes(inlineValue)) {
+        options[key] = inlineValue;
+        continue;
+      }
 
       if (booleanOptions.has(key)) {
         options[key] = inlineValue === undefined ? true : inlineValue !== "false";

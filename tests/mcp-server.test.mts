@@ -143,7 +143,8 @@ test("the protocol handshake, tool list, and errors follow MCP", { timeout: 4500
   assert.equal(await client.closed, 0);
 });
 
-test("tool calls return Grok output, report failures, and stop on cancel and disconnect", { timeout: 45000 }, async () => {
+// 実行を順に重ねるので、全件を並列に流すと 1 件だけのときの倍以上かかる。
+test("tool calls return Grok output, report failures, and stop on cancel and disconnect", { timeout: 90000 }, async () => {
   const workspace = makeTempDir("grok-mcp-work-");
   const review = JSON.stringify({ verdict: "approve", summary: "確認しました", findings: [], next_steps: [] });
   const fake = installFakeGrok({ replies: [{ text: review }] });
@@ -165,6 +166,9 @@ test("tool calls return Grok output, report failures, and stop on cancel and dis
     assert.equal(search.result.isError, false, JSON.stringify(search));
     assert.match(search.result.content[0].text, /found posts/);
     assert.match(fake.readState().prompts[0], /新機能の評判/);
+
+    // 結果はクライアントへ直接返すので、ジョブの記録には残さない。
+    assert.equal(fs.existsSync(path.join(fake.env.GROK_COMPANION_PLUGIN_DATA, "grok-state")), false);
 
     scenario({ replies: [{ rpcError: "fixture failure" }] });
     const failed = await call(3, "x_search", { query: "q" });

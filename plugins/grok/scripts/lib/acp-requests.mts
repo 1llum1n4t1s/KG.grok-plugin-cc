@@ -43,11 +43,12 @@ export function createReadOnlyPermissionResponder({ allowKinds = ["allow_once"] 
 
 /**
  * すべての権限要求を許可する応答器。書き込みを伴う task 用。
+ * 同じセッションを読み取り専用で再開したときに前の許可が残らないよう、1 回だけの許可があればそれを選ぶ。
  */
-export function createAllowAllPermissionResponder() {
-  return createReadOnlyPermissionResponder({
-    allowKinds: ["allow_always", "allow_once"]
-  });
+export function createAllowAllPermissionResponder(): PermissionHandler {
+  const once = createReadOnlyPermissionResponder();
+  const always = createReadOnlyPermissionResponder({ allowKinds: ["allow_always"] });
+  return (params) => (params?.options?.some?.((option) => option?.kind === "allow_once") ? once : always)(params);
 }
 
 /** Windows の `\\?\` を外す。native realpath の戻りを path.resolve へ渡す前に必要。 */

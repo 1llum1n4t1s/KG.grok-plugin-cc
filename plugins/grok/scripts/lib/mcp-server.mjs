@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { readJsonFile } from "./fs.mjs";
+import { NO_RECORD_ENV } from "./jobs.mjs";
 import { JsonlFramer } from "./jsonl.mjs";
 import { normalizeLanguageTag } from "./language.mjs";
 import { interpolateTemplate, loadPromptTemplate } from "./prompts.mjs";
@@ -30,7 +31,7 @@ const MEDIA_NOTE = "Returns JSON (check status and error), or plain text when it
 const DIFF_PROPERTIES = {
     cwd: CWD,
     language: LANGUAGE,
-    scope: { type: "string", enum: ["auto", "working-tree", "branch"], description: "What to compare. auto and working-tree need Windows; on macOS and Linux use branch or base. Default: auto." },
+    scope: { type: "string", enum: ["auto", "working-tree", "branch"], description: "What to compare. working-tree covers staged, unstaged and untracked changes; branch covers committed changes. auto picks working-tree when there are uncommitted changes. Default: auto." },
     base: { type: "string", description: "Git ref to compare the current branch against. Reviews committed changes only." },
     model: MODEL,
     effort: EFFORT,
@@ -182,7 +183,7 @@ function stopCompanion(child) {
 /** companion を 1 回実行する。 */
 function runCompanion(root, call, limitSeconds, children) {
     const child = spawn(process.execPath, [`--config=${path.join(root, "config", "bunfig.toml")}`, "--no-env-file", "--preload", path.join(root, "scripts", "lib", "mcp-parent-watch.mjs"), path.join(root, "scripts", "grok-companion.mjs"), ...call.args], {
-        cwd: call.cwd, env: process.env, stdio: ["pipe", "pipe", "pipe", "ipc"], windowsHide: true
+        cwd: call.cwd, env: { ...process.env, [NO_RECORD_ENV]: "1" }, stdio: ["pipe", "pipe", "pipe", "ipc"], windowsHide: true
     });
     children.add(child);
     const stdout = [];

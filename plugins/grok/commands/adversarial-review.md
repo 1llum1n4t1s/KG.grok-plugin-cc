@@ -1,7 +1,7 @@
 ---
 description: Run a Grok review that challenges the implementation approach and design choices. Use only when the user, or a skill the user started, asks for a Grok adversarial review.
-argument-hint: '[--base <ref>] [--scope auto|working-tree|branch] [--language <bcp47>] [--effort low|medium|high] [focus ...]'
-allowed-tools: Read, Glob, Grep, Bash(bun:*), Bash(git:*)
+argument-hint: '[--wait|--background] [--base <ref>] [--scope auto|working-tree|branch] [--language <bcp47>] [--effort low|medium|high] [focus ...]'
+allowed-tools: Read, Glob, Grep, Bash(bun:*), Bash(git:*), AskUserQuestion
 ---
 
 Run an adversarial Grok review through the shared plugin runtime. This is a challenge review of the chosen implementation, design choices, tradeoffs, and assumptions, not merely a stricter defect scan.
@@ -15,10 +15,19 @@ Core constraint:
 - Your only job is to run the review and return Grok's output verbatim to the user.
 - Keep the framing focused on whether the current approach is right, what assumptions it depends on, and where it could fail in real conditions.
 
-Execution rules:
-- Always run the review in the foreground. Do not use a background task, `run_in_background`, or a detached process.
-- If the leading flags before the focus include `--background`, stop and say that this command runs only in the foreground.
-- A `--wait` flag before the focus has no effect and may be forwarded; inside focus it is literal text.
+Execution mode rules:
+- Only flags before the focus select the mode; inside the focus, `--wait` and `--background` are literal text.
+- With `--wait`, do not ask. Run the review in the foreground.
+- With `--background`, do not ask. Run the review in the background.
+- If a skill or the model started this command without either flag, do not ask. Run it in the foreground.
+- Otherwise, if the user started this command directly, estimate the review size and then use `AskUserQuestion` exactly once with the two options below:
+  - For a working-tree review, start with `git status --short --untracked-files=all`, and inspect `git diff --shortstat --cached` and `git diff --shortstat`. For a base-branch review, use `git diff --shortstat <base>...HEAD`.
+  - Treat untracked files or directories as reviewable work even when `git diff --shortstat` is empty. When in doubt, run the review instead of declaring that there is nothing to review.
+  - Recommend waiting only when the review is clearly tiny, roughly 1-2 files. In every other case, including unclear size, recommend background.
+  - `Wait for results`
+  - `Run in background`
+- Put the recommended option first and suffix its label with `(Recommended)`. For the background choice, add `--background` to the leading flags.
+- `--background` makes the companion start a separate process and return a job ID at once. Do not also use `run_in_background`.
 
 Argument handling:
 - Known value flags are `--base`, `--scope`, `--model`, `--effort` (low, medium, or high), `--cwd`, `--language` (aliases `-m` for model and `-C` for cwd); boolean flags are `--json`, `--wait`, `--background`. Preserve supported `--key=value` forms. Forward recognized options unchanged; the companion decides how they apply.
@@ -27,7 +36,7 @@ Argument handling:
 - Unless the flags before the focus already contain `--language`, prepend `--language <BCP 47 tag>` for the conversation language before the focus. A `--language` inside the focus remains literal text.
 - Do not weaken the adversarial framing or rewrite the user's focus text.
 - This command uses the same working-tree or branch target selection as `/grok:review`, including `--base <ref>`; it does not support staged or unstaged scope.
-- `auto` and `working-tree` require Windows and fail if a complete safe snapshot cannot be collected. On macOS/Linux, explicitly use `--scope branch` or `--base <ref>` to review committed changes; uncommitted changes are excluded from the comparison diff, but surrounding files may still be read from the working tree. Use `/grok:audit` for a whole-repository review on any platform.
+- `working-tree` covers staged, unstaged, and untracked changes, and `branch` covers committed changes; `auto` picks `working-tree` when there are uncommitted changes. Files that could not be included are named in the output: keep that notice. Use `/grok:audit` for a whole-repository review.
 
 Run with `bun "--config=${CLAUDE_PLUGIN_ROOT}/config/bunfig.toml" --no-env-file`. This needs Bun 1.5.0 or later; if it is unavailable, report that and stop instead of falling back to Node.js. Quote the whole `--config=…` argument by the same rules as the script path.
 
@@ -39,4 +48,5 @@ bun <safely-quoted-config-argument> --no-env-file <safely-quoted-path-to-grok-co
 ```
 
 - Give the `Bash` call a timeout of at least 600000 ms.
-- Return completed stdout faithfully. Report failure or timeout; continue conversations in Grok itself.
+- In the foreground, return completed stdout faithfully, together with diagnostic lines from stderr. Report failure or timeout, and do not do the review yourself instead.
+- In the background, report the job ID and tell the user to check `/grok:status <job-id>` and then `/grok:result <job-id>`. Do not poll or wait for it in this turn.

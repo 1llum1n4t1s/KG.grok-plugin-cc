@@ -7,6 +7,11 @@ Git のバージョン記録・コミット差分と既存の変更履歴をも�
 - モデルを指定しないときと、別名 `latest`・`fast` を指定したときは、選べるモデルの中から最新版を自動で使うようにしました。Grok の新しい版が出ても、プラグインの更新を待たずに切り替わります。モデル ID を明示した指定はそのまま使います。
 - `setup` で、使えるモデルの一覧、既定で使うモデル、プランの残り枠（Grok が返せるとき）を表示するようにしました。
 - `review`・`adversarial-review`・`audit` でも `--effort low|medium|high` を指定できるようにしました。MCP のツールでは `effort` で指定します。
+- `review`・`adversarial-review`・`audit`・`rescue` を `--background` で背景実行できるようにしました。`/grok:status` で進み具合、`/grok:result` で回答を確認し、`/grok:cancel` で止めます。前景の実行も一覧に載ります。
+- `/grok:rescue` に `--resume [id]`・`--resume-last`・`--fresh` を追加しました。同じリポジトリの以前の rescue を、その Grok セッションで続けられます。編集の許可は引き継ぎません。
+- 今の Claude Code の会話を新しい Grok セッションに渡す `/grok:transfer` を追加しました。利用者と Claude の文章は xAI へ送られます。
+- Claude が応答を終えるたびに Grok が直前の作業をレビューする機能を追加しました。既定は無効で、`/grok:setup --enable-review-gate` を実行したリポジトリでだけ動きます（Claude Code のみ）。
+- macOS と Linux でも、未コミットの変更をレビューできるようにしました。安全に読めないファイルは除き、結果に一覧で示します。Windows の動作は変えていません。
 
 ## [1.2.9] — 2027-01-01
 

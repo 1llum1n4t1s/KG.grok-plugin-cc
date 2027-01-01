@@ -11,14 +11,14 @@
 - TypeScript の正本は `.mts`。`.mjs` は生成物で直接編集しない。
 - テストは fake Grok と、リポジトリ外の一時ディレクトリを使い、実アカウントへの実行と分離する。
 - companion を手元で動かして確かめるときは、利用枠を使わないよう `bun .claude/skills/run-kg-grok-plugin-cc/driver.mjs`（`smoke OK` で成功。任意の引数は `run <args>`）を使う。fake Grok と使い捨ての git リポジトリで動き、全件テストの代わりにはならない。
-- 公開 CLI は前景・新規セッションの直接接続を維持し、通常経路へ旧 broker、状態の読込み・移行、自動 hook を接続しない。
+- 公開 CLI は、1 回の呼び出しで Grok を 1 回だけ直接起動する。共有 broker は使わない。背景実行は 1 ジョブにつき切り離した companion 1 つとし、停止時の自動レビューは利用者が有効にしたワークスペースでだけ動かす。旧版（1.1.1 以前）の状態ファイルは読まず、移行もしない。
 
 ## 変更前に読む文書
 
 - ランタイム・ビルド・生成物を変える前に [runtime-and-build.md](docs/agents/runtime-and-build.md) を読む。
 - Windows helper や所有プロセスを変える前に [windows-helper.md](docs/agents/windows-helper.md) を読む。
 - コマンド・manifest・skill・ホスト入口を変える前に [host-entrypoints.md](docs/agents/host-entrypoints.md) を読む。
-- 前景実行や標準入力を変える前に [foreground-and-stdin.md](docs/agents/foreground-and-stdin.md) を読む。
+- 実行経路・ジョブの記録・hook・標準入力を変える前に [foreground-and-stdin.md](docs/agents/foreground-and-stdin.md) を読む。
 - 既定モデルや Grok の起動・ACP を変える前に [models-and-grok-launch.md](docs/agents/models-and-grok-launch.md) を読む。
 - 権限・シェル許可リスト・レビュー出力を変える前に [permissions-and-review.md](docs/agents/permissions-and-review.md) を読む。
 - 文書・README・利用者向け文言を変える前に [docs-and-i18n.md](docs/agents/docs-and-i18n.md) を読む。
