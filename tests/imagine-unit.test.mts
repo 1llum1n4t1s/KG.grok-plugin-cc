@@ -329,12 +329,16 @@ describe("with a workspace and a Grok home", () => {
       check("pics");
       assert.deepEqual(fs.readdirSync(path.join(cwd, "pics")), []);
     });
-    it("refuses a directory without permission to create files", { skip: process.getuid?.() === 0 }, () => {
+    it("refuses a directory without permission to create files", { skip: process.getuid?.() === 0 }, (t) => {
       const locked = path.join(cwd, "locked");
       fs.mkdirSync(locked);
       const icacls = (...args: string[]) => assert.equal(spawnSync("icacls", [locked, ...args], { windowsHide: true }).status, 0);
       if (process.platform === "win32") icacls("/deny", "*S-1-1-0:(WD,AD)"); else fs.chmodSync(locked, 0o555);
       try {
+        // 管理者の Git Bash から起動すると、バックアップ特権が引き継がれて拒否の設定が効かない。
+        let bypassed = true;
+        try { fs.writeFileSync(path.join(locked, "probe"), ""); } catch { bypassed = false; }
+        if (bypassed) { t.skip("this process can write despite the denied permission"); return; }
         for (const spec of ["locked", "locked/new", "locked/cube.png"]) assert.throws(() => check(spec), /not a usable directory/, spec);
       } finally {
         if (process.platform === "win32") icacls("/remove:d", "*S-1-1-0"); else fs.chmodSync(locked, 0o755);

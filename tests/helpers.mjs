@@ -60,8 +60,10 @@ function assertCleanupPath(target, allowedRoot) {
         throw new Error('Cleanup paths must be absolute');
     const resolved = path.resolve(target);
     const root = path.resolve(allowedRoot);
-    const relative = path.relative(root, resolved);
-    if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative))
+    // GitHub の Windows では一時 root が 8.3 短縮名（RUNNER~1）になり、対象だけが長い名前のことがある。
+    const relative = [root, fs.realpathSync.native(root)].map((base) => path.relative(base, resolved))
+        .find((name) => name && name !== '..' && !name.startsWith('..' + path.sep) && !path.isAbsolute(name));
+    if (!relative)
         throw new Error('Cleanup target is outside the allowed root');
     // OS指定の一時rootは /var -> /private/var 等の正規aliasを含み得る。
     // rootの実体を確認し、root配下だけは従来どおりリンクを拒否する。
