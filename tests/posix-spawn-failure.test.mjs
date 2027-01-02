@@ -148,7 +148,7 @@ for (const scenario of ["error-no-close", "no-event", "normal-close"]) {
             assert.equal(result.status, scenario === "normal-close" ? 0 : 1, result.stderr);
             if (workflow !== "direct") {
                 assert.match(result.stderr, /SPAWN_MOCK/);
-                assert.match(result.stderr, /PROBE_MOCK --version/);
+                assert.equal(/PROBE_MOCK --version/.test(result.stderr), workflow === "setup", result.stderr);
                 assert.match(result.stderr, /PROBE_MOCK agent stdio --help/);
                 if (workflow === "setup") {
                     const report = JSON.parse(result.stdout);

@@ -171,6 +171,7 @@ test("submodule, rename, mode, binary, and line-ending changes keep their diff f
   git("update-index", "--add", "--cacheinfo", `160000,${head},module`);
   git("mv", "old.js", "new.js");
   git("update-index", "--chmod=+x", "mode.sh");
+  fs.chmodSync(path.join(root, "mode.sh"), 0o755);
   write("blob.bin", Buffer.from([0, 9, 9]));
   git("add", "blob.bin");
   const staged = collect().context.split("## Unstaged Diff")[0]!;

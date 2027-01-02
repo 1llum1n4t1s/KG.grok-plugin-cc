@@ -10,7 +10,7 @@ export function createBoundary(content) {
 }
 export function loadPromptTemplate(rootDir, name) {
     const promptPath = path.join(rootDir, "prompts", `${name}.md`);
-    return fs.readFileSync(promptPath, "utf8");
+    return fs.readFileSync(promptPath, "utf8").replaceAll("\r\n", "\n");
 }
 export function interpolateTemplate(template, variables) {
     return template.replace(/\{\{([A-Z_]+)\}\}/g, (_, key) => {
