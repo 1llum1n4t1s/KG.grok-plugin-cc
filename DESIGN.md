@@ -21,6 +21,7 @@ MCP の入口（`grok-mcp.mjs`）は companion の各機能をツールとして
 ## 重要な不変条件
 
 - 権限: レビュー・監査・読み取り専用タスクは許可リストで判定し、書込みは編集依頼の task の `--write` だけ。完全なアクセス隔離は保証しない。正常終了には `end_turn`、権限拒否なし、agent の終了確認が要り、不完全な結果を承認扱いしない。表示言語は環境変数・OS の順に判定する。詳細: [権限・終了判定・表示言語](docs/design/safety-invariants.md)
+- 秘密の保護: git-crypt や独自の git filter の跡があるリポジトリは、復号した秘密を AI へ送らないよう、レビュー（`review`・`adversarial-review`・`audit`・停止時）を断る。Git LFS だけなら対象外で、回避する指定は無い。跡が残っていないリポジトリは見分けられない。詳細: [権限・終了判定・表示言語](docs/design/safety-invariants.md)
 - ジョブ: 記録はリポジトリの外に置き、保存に失敗しても回答を返す。停止は記録した pid が本人のプロセスだと確かめてから行い、確かめられなければ止めない。再開しても書込みの許可は引き継がない。詳細: [ジョブの記録・停止・再開・hook](docs/design/jobs-and-sessions.md)
 - モデル: 明示指定を既定候補で置き換えない。402 の利用枠不足と画像権限不足は限定条件でだけ分類する。詳細: [モデル選択とエラー分類](docs/design/model-selection.md)
 - imagine: `XAI_API_KEY` があるときは `--allow-api-billing` が無ければ起動しない。画像モデルは文字種だけ検証して渡す。参照画像は形式を確かめ、複製せずパスで渡す。詳細: [課金・モデル指定・参照画像](docs/design/imagine-contract.md)
