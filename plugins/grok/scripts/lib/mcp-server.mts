@@ -1,5 +1,3 @@
-// companion を MCP の stdio サーバーとして公開する。判定・権限・表示は companion に任せ、ここでは引数の検証と中継だけを行う。
-// 文言は呼び出し側の AI が読むため英語に固定する。
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -10,17 +8,12 @@ import { JsonlFramer } from "./jsonl.mjs";
 import { normalizeLanguageTag } from "./language.mjs";
 import { interpolateTemplate, loadPromptTemplate } from "./prompts.mjs";
 
-// バッチ受信が必須の 2025-03-26 は対応に含めない。先頭が既定。
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2024-11-05"];
-// Toolport などが打ち切る 600 秒より先に止め、失敗の理由を返せるようにする。
 const DEFAULT_TIMEOUT_SECONDS = 590;
 const MAX_TIMEOUT_SECONDS = 86400;
 const PROGRESS_INTERVAL_MS = 15000;
-// companion が Grok を止めて結果を返すまでの猶予。Windows の停止確認（4 秒）より長くする。
 const GRACEFUL_STOP_MS = 6000;
-// 強制終了も含め、停止を待つ上限。既定の期限と合わせて 600 秒を超えない長さにする。
 const STOP_GRACE_MS = 9000;
-// Windows のコマンドラインの上限（32767 文字）を、引用符のエスケープ込みでも超えない長さ。
 const MAX_FOCUS_LENGTH = 12000;
 
 interface Property { type: "string" | "boolean" | "integer" | "array"; items?: { type: "string" }; description: string; enum?: string[]; maxLength?: number }
@@ -30,7 +23,6 @@ interface Tool {
   description: string;
   properties: Record<string, Property>;
   required: string[];
-  /** 省略時は読み取り専用。files は新しいファイルの追加だけ、edits は既存ファイルの変更もありうる。 */
   writes?: "files" | "edits";
 }
 type Arguments = Record<string, any>;
@@ -91,7 +83,6 @@ export const TOOLS: Tool[] = [
     description: "Check that Grok Build is installed and signed in, and show the available models, the default model, and the remaining plan usage when Grok can report it. Use when the user, or a skill the user started, asks, or when another tool here reports a setup problem. It does not install or sign in." }
 ];
 
-/** 引数を検証する。問題があれば、呼び出し側が直せる説明を投げる。 */
 function validateArguments(tool: Tool, value: unknown): Arguments {
   if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("Arguments must be an object.");
   const entries = Object.entries(value);
@@ -117,7 +108,6 @@ function validateArguments(tool: Tool, value: unknown): Arguments {
   }
   const args = Object.fromEntries(entries) as Arguments;
   for (const name of tool.required) if (!args[name]?.trim()) throw new Error(`${name} is required.`);
-  // 値がオプションとして解釈される余地を残さない。
   for (const name of ["base", "model"]) {
     if (args[name] !== undefined && (!args[name].trim() || args[name].startsWith("-"))) throw new Error(`${name} is not valid.`);
   }
@@ -125,23 +115,19 @@ function validateArguments(tool: Tool, value: unknown): Arguments {
 }
 
 function assertDirectory(cwd: string) {
-  // Windows では "/repo" も isAbsolute だが、ドライブが決まらないので拒否する。
   if (!path.isAbsolute(cwd) || (process.platform === "win32" && path.parse(cwd).root.length < 3)) throw new Error("cwd must be an absolute path.");
   if (!fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`cwd is not an existing directory: ${cwd}`);
 }
 
-/** ツールの呼び出しを companion の引数へ変換する。 */
 export function buildCompanionCall(root: string, tool: Tool, value: unknown): CompanionCall {
   const args = validateArguments(tool, value);
   assertDirectory(args.cwd);
-  // 真偽値は true のときだけ値なしのフラグにする。
   const flags = (names: string[]) => names.flatMap((name) => {
     const flag = `--${name.replaceAll("_", "-")}`;
     if (args[name] === undefined || args[name] === false) return [];
     return args[name] === true ? [flag] : [flag, String(args[name])];
   });
   if (tool.name === "setup") return { args: ["setup"], cwd: args.cwd, input: "" };
-  // 長い本文も渡せるよう、依頼文は標準入力で渡す。
   if (tool.name === "rescue") return { args: ["task", ...flags(["write", "model", "effort"])], cwd: args.cwd, input: args.task };
   if (tool.name === "imagine") {
     return { args: ["imagine", "--json", ...flags(["output", "aspect", "image_model", "image_edit_model", "allow_api_billing"]), ...(args.images ?? []).flatMap((file) => ["--image", file])], cwd: args.cwd, input: args.prompt };
@@ -152,7 +138,6 @@ export function buildCompanionCall(root: string, tool: Tool, value: unknown): Co
   const language = normalizeLanguageTag(args.language);
   if (tool.name === "x_search") {
     const input = interpolateTemplate(loadPromptTemplate(root, "x-search"), { USER_REQUEST: args.query, RESPONSE_LANGUAGE: language });
-    // 検索なので --write は付けない。
     return { args: ["task", ...flags(["model", "effort"])], cwd: args.cwd, input };
   }
   return {
@@ -172,10 +157,6 @@ export function timeoutSeconds(value: string | undefined) {
 
 const textResult = (texts: string[], isError: boolean) => ({ content: texts.map((text) => ({ type: "text", text })), isError });
 
-/**
- * IPC を切って companion に中断と報告をさせ、応じなければ強制終了する。
- * 強制終了しても、Grok 側は companion の消滅を検知した supervisor が停止する。
- */
 function stopCompanion(child: ChildProcess) {
   if (!child.connected) { child.kill("SIGKILL"); return; }
   child.disconnect();
@@ -183,7 +164,6 @@ function stopCompanion(child: ChildProcess) {
   child.once("close", () => clearTimeout(timer));
 }
 
-/** companion を 1 回実行する。 */
 function runCompanion(root: string, call: CompanionCall, limitSeconds: number, children: Set<ChildProcess>) {
   const child = spawn(process.execPath, [`--config=${path.join(root, "config", "bunfig.toml")}`, "--no-env-file", "--preload", path.join(root, "scripts", "lib", "mcp-parent-watch.mjs"), path.join(root, "scripts", "grok-companion.mjs"), ...call.args], {
     cwd: call.cwd, env: { ...process.env, [NO_RECORD_ENV]: "1" }, stdio: ["pipe", "pipe", "pipe", "ipc"], windowsHide: true
@@ -193,7 +173,6 @@ function runCompanion(root: string, call: CompanionCall, limitSeconds: number, c
   const stderr: Buffer[] = [];
   child.stdout.on("data", (chunk) => stdout.push(chunk));
   child.stderr.on("data", (chunk) => stderr.push(chunk));
-  // 先に終了した子への書込み失敗は、終了コードと stderr で伝わる。
   child.stdin.on("error", () => {});
   child.stdin.end(call.input);
   const result = new Promise<ReturnType<typeof textResult>>((resolve) => {
@@ -213,7 +192,6 @@ function runCompanion(root: string, call: CompanionCall, limitSeconds: number, c
     }, limitSeconds * 1000);
     child.once("error", (error) => finish(`Could not start the Grok companion: ${error.message}`));
     child.once("close", (code, signal) => finish(
-      // 期限と同時に終わった実行は、停止を求めた後でも成功として返す。
       code === 0 ? null : timedOut ? `Timed out after ${limitSeconds} seconds. The run was stopped and did not complete.`
         : `The Grok companion failed (${signal ? `signal ${signal}` : `exit code ${code}`}). The run did not complete successfully.`));
   });
@@ -249,7 +227,6 @@ export function runMcpServer(root: string) {
     const result = await run.result;
     clearInterval(progress);
     running.delete(id);
-    // キャンセルされた要求には応答しない（MCP の規定）。
     if (!entry.cancelled) send({ id, result });
   }
 
@@ -260,7 +237,6 @@ export function runMcpServer(root: string) {
     if (message === null || typeof message !== "object" || Array.isArray(message)) return fail(null, -32600, "Invalid request");
     const { id, method, params } = message;
     if (typeof method !== "string") {
-      // こちらから要求は送らないので、応答の形をしたものは無視する。
       if (!("result" in message) && !("error" in message)) fail(null, -32600, "Invalid request");
       return;
     }
@@ -291,7 +267,6 @@ export function runMcpServer(root: string) {
     }
   }
 
-  // 接続が切れたら、利用枠を使い続けないよう実行中の companion を止めてから終わる。
   function shutdown() {
     if (closing) return;
     closing = true;

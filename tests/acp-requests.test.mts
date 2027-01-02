@@ -6,15 +6,6 @@ import path from "node:path";
 import { containWorkspacePath } from "../plugins/grok/scripts/lib/acp-requests.mjs";
 import { removeTempFixture } from "./helpers.mjs";
 
-// root/
-//   workspace/            作業ディレクトリ（実体）
-//     inside/canary.txt
-//     inside-link   -> inside            （内側へのリンク）
-//     outside-link  -> ../workspace-sibling （外側へのリンク）
-//     dangling-link -> ../workspace-sibling/missing-target （切れたリンク）
-//   workspace-sibling/    作業ディレクトリと接頭辞を共有する隣のディレクトリ
-//     canary.txt
-//   cwd-alias     -> workspace         （作業ディレクトリへのリンク）
 let root: string;
 let workspace: string;
 let outside: string;

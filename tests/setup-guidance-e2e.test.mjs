@@ -39,8 +39,6 @@ test("setup explains installation, update, and actual check failures", { skip: p
         fs.writeFileSync(oldBin, '#!/bin/sh\nif [ "$1" = "--version" ]; then echo old; exit 0; fi\nexit 1\n', { mode: 0o755 });
         const old = check({ ...fake.env, GROK_BIN: oldBin }, "grok-missing", /grok update/);
         assert.equal(old.availability.reason, "missing-agent-stdio");
-        // 未認証の案内は Windows でも走る runtime.test の
-        // "setup reports not-authenticated instead of crashing" が JSON・テキストの両方で確かめる。
         fs.writeFileSync(fake.env.FAKE_GROK_SCENARIO, JSON.stringify({ sessionError: "fixture session failure" }));
         check(fake.env, "check-failed", null, /fixture session failure/);
         fs.writeFileSync(fake.env.FAKE_GROK_SCENARIO, JSON.stringify({ initializeError: "fixture connect failure" }));
@@ -49,7 +47,6 @@ test("setup explains installation, update, and actual check failures", { skip: p
         check(fake.env, null, null);
     }
     finally {
-        // 削除ガードと保持フラグ（GROK_TEST_DEFER_CLEANUP）を通すため helpers 経由で清掃する。
         removeTempFixture(fake.binDir, { recursive: true, force: true });
     }
 });

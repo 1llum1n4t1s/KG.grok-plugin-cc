@@ -9,10 +9,7 @@ import test from "node:test";
 import { collectWorkingTreeSnapshot, collectReviewContext, getWorkingTreeState, resolveReviewTarget } from "../plugins/grok/scripts/lib/git.mjs";
 import { overridePlatform } from "./helpers.mjs";
 process.env.GROK_PLUGIN_LANGUAGE = "en";
-// helper は mock し、Windows の収集の経路をどの OS でも確かめる。
 test.after(overridePlatform("win32"));
-// snapshot の実装前に固定する失敗条件。実 Git、作業ファイル、削除は使わない。
-// 外部変換、未対応の正規化、競合、gitlink、不完全な一覧を安全側へ閉じる。
 const baseline = Buffer.from("base\n");
 const oid = createHash("sha1").update(`blob ${baseline.length}\0`).update(baseline).digest("hex");
 const cases = [
@@ -31,7 +28,7 @@ const cases = [
 ];
 const commands = new Set([
     "rev-parse", "branch", "symbolic-ref", "show-ref", "merge-base", "diff", "status",
-    "ls-files", "ls-tree", "config", "check-attr", "cat-file", "hash-object"
+    "ls-files", "ls-tree", "config", "check-attr", "cat-file", "hash-object", "diff-files"
 ]);
 function installMemoryGit(t, fixture) {
     const systemRoot = process.env.SystemRoot;
@@ -41,7 +38,6 @@ function installMemoryGit(t, fixture) {
         else
             process.env.SystemRoot = systemRoot;
     });
-    // Windows readerのspawnはmockし、実ホストの環境変数に依存させない。
     process.env.SystemRoot = String.raw `C:\Windows`;
     const unsafe = [];
     let reads = 0;
@@ -83,7 +79,7 @@ function installMemoryGit(t, fixture) {
             });
             return { status: 0, stdout: JSON.stringify({ version: 1, files }), stderr: "" };
         }
-        assert.equal(command, "git");
+        assert.match(command, /(?:^|\\)git(?:\.exe|\.com)?$/i);
         assert.equal(options.shell, false);
         const start = args.findIndex((arg) => commands.has(arg));
         assert.notEqual(start, -1, `Unexpected Git query: ${args.join(" ")}`);
@@ -98,6 +94,10 @@ function installMemoryGit(t, fixture) {
                 !rest.some((arg) => arg === "--path" || arg.startsWith("--path=")));
         }
         let stdout = "";
+        if (query === "diff-files") {
+            assert.equal(options.env.GIT_LITERAL_PATHSPECS, "1");
+            stdout = "app.js\0";
+        }
         if (query === "rev-parse")
             stdout = rest.includes("--show-toplevel") ? fixture.toplevel ?? process.cwd() : rest.includes("--show-object-format") ? "sha1" : oid;
         if (query === "branch")
@@ -150,7 +150,6 @@ for (const fixture of cases) {
         assert.deepEqual(unsafe, []);
     });
 }
-// 正常系の受入条件。Git とファイル内容のどちらもメモリ上で検証する。
 test("Worktree snapshot recovery: ordinary clean repository remains usable", (t) => {
     const unsafe = installMemoryGit(t, {});
     assert.deepEqual(getWorkingTreeState(process.cwd()), {
@@ -172,7 +171,6 @@ test("Worktree snapshot recovery: tracked changes and untracked additions are de
     });
     assert.deepEqual(unsafe, []);
 });
-// 全行hunkの別実装による適用検証。Gitを起動せず、削除側の一致と追加後の内容を確認する。
 function applyReplacementPatch(before, patch) {
     const lines = patch.split("\n");
     const start = lines.findIndex((line) => line.startsWith("@@ "));
@@ -254,7 +252,6 @@ for (const autocrlf of ["true", "input"]) {
             assert.deepEqual(unsafe, []);
         });
     }
-    // git.mts は autocrlf の真偽だけを見るため、input 側は値の受理を示す代表 1 件と fail-closed 系だけを残す。
     if (full) {
         test(`Auto CRLF ${autocrlf}: changed patch applies to the immutable LF blob`, (t) => {
             const unsafe = installMemoryGit(t, { config, content: "変更\r\nsecond\r\n" });
@@ -306,28 +303,35 @@ for (const autocrlf of ["true", "input"]) {
             });
         }
     }
-    test(`Auto CRLF ${autocrlf}: a changed PNG remains incomplete`, (t) => {
+    test(`Auto CRLF ${autocrlf}: a changed PNG is detected but its patch remains incomplete`, (t) => {
         const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 255]);
         const sameOid = createHash("sha1").update(`blob ${png.length}\0`).update(png).digest("hex");
-        installMemoryGit(t, { config, head: `100644 blob ${sameOid}\tapp.js\0`, indexContent: png, content: Buffer.concat([png, Buffer.from([1])]) });
-        for (const [, invoke] of entryPoints)
-            assert.throws(invoke, /incomplete/i);
+        installMemoryGit(t, { config, head: `100644 blob ${sameOid}\tapp.js\0`, indexContent: png, content: Buffer.concat([png, Buffer.from([1])]), rejectBlobRead: false });
+        assert.deepEqual(getWorkingTreeState(process.cwd()).unstaged, ["app.js"]);
+        assert.throws(() => collectReviewContext(process.cwd(), { mode: "working-tree" }), /incomplete/i);
     });
     for (const fixture of [
         { content: "bare\rCR" }, { content: "mixed\r\nbare\rCR\n" },
-        { content: "binary\0bytes\r\n" }, { content: Buffer.from([255, 254]) },
         { content: "\x01\x02\r\n" }, { indexContent: "base\r\n", content: "changed\r\n" }
     ]) {
-        test(`Auto CRLF ${autocrlf}: uncertain input fails closed ${JSON.stringify(fixture)}`, (t) => {
+        test(`Auto CRLF ${autocrlf}: input that git does not convert is reviewed as is ${JSON.stringify(fixture)}`, (t) => {
             const unsafe = installMemoryGit(t, { config, ...fixture });
-            for (const [, invoke] of entryPoints)
-                assert.throws(invoke, /incomplete|unsupported/i);
+            assert.deepEqual(getWorkingTreeState(process.cwd()).unstaged, ["app.js"]);
+            const context = collectReviewContext(process.cwd(), { mode: "working-tree" });
+            const patch = context.content.split("## Unstaged Diff\n\n")[1].split("\n## Untracked Files")[0];
+            assert.equal(applyReplacementPatch(fixture.indexContent ?? "base\n", patch), fixture.content);
+            assert.deepEqual(unsafe, []);
+        });
+    }
+    for (const content of ["binary\0bytes\r\n", Buffer.from([255, 254])]) {
+        test(`Auto CRLF ${autocrlf}: binary changes are detected but their patch fails closed ${JSON.stringify(content)}`, (t) => {
+            const unsafe = installMemoryGit(t, { config, content });
+            assert.deepEqual(getWorkingTreeState(process.cwd()).unstaged, ["app.js"]);
+            assert.throws(() => collectReviewContext(process.cwd(), { mode: "working-tree" }), /incomplete/i);
             assert.deepEqual(unsafe, []);
         });
     }
 }
-// 自動スコープで dirty と判定した snapshot を、同じ target の収集で 1 回だけ再利用する。
-// helper の起動回数で取り直しの有無を観測する（resolve 時に 2 回、取り直すたびに 2 回）。
 function countHelperRuns(fixture) {
     const counter = { runs: 0 };
     fixture.onSpawn = (command) => { if (command === windowsHelperPath())
@@ -341,7 +345,6 @@ test("Worktree snapshot reuse: auto scope collection reuses the resolved snapsho
     const target = resolveReviewTarget(process.cwd());
     assert.equal(target.mode, "working-tree");
     assert.equal(target.explicit, false);
-    // 再利用の保持は target の列挙可能プロパティに出さない。
     assert.deepEqual(Object.keys(target), ["mode", "label", "explicit"]);
     const afterResolve = counter.runs;
     assert.ok(afterResolve > 0);
@@ -353,7 +356,6 @@ test("Worktree snapshot reuse: auto scope collection reuses the resolved snapsho
     assert.match(context.content, /\+changed/);
     assert.match(context.content, /\+untracked/);
     assert.deepEqual(context.changedFiles, ["app.js", "notes.txt"]);
-    // 1 回使った snapshot は破棄し、同じ target の 2 回目は従来どおり取り直す。
     const again = collectReviewContext(process.cwd(), target);
     assert.equal(counter.runs, afterResolve * 2);
     assert.equal(again.content, context.content);

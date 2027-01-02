@@ -8,10 +8,7 @@ import { windowsHelperPath } from "../plugins/grok/scripts/lib/windows-helper.mj
 
 process.env.GROK_PLUGIN_LANGUAGE = "en";
 
-// 先に固定する失敗条件: 不正path、helper実行エラー、不正JSON、欠落/重複/順序違い、
-// 不正base64、サイズ超過。実Git・ファイル生成・削除は使わない。
 function helper(t, result, rawStdout?: string) {
-  // helper自体はmockするため、Windowsがないホストでも同じ起動契約を検証する。
   const calls = [];
   t.mock.method(childProcess, "spawnSync", (command, args, options) => {
     calls.push({ command, args, options });

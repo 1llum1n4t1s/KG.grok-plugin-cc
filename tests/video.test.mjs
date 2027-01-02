@@ -16,7 +16,6 @@ function sessionVideo(home, name, bytes = mp4, sessionId = "fake-session-1") {
     fs.writeFileSync(file, bytes);
     return file;
 }
-/** 偽 grok と、セッション置き場を持つ HOME、空のワークスペースを用意して実行する。 */
 function withVideo(reply, body) {
     const home = makeTempDir("grok-video-home-");
     const cwd = makeTempDir("grok-video-cwd-");
@@ -136,7 +135,6 @@ test("video does not treat the final answer mentioning zero data retention as a 
         assert.notEqual(JSON.parse(result.stdout).error.classification, "video-zdr-blocked");
     });
 });
-// 失敗条件: 必ず失敗する指定や同意の無い課金で Grok を起動して利用枠を使う。
 test("video rejects bad input and unaccepted API billing before starting Grok", () => {
     withVideo({ text: "should not run" }, ({ cwd, run, raw, state }) => {
         const withoutFrame = raw("cube");

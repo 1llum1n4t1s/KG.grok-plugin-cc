@@ -9,7 +9,6 @@ import { windowsHelperPath } from "../plugins/grok/scripts/lib/windows-helper.mj
 
 process.env.GROK_PLUGIN_LANGUAGE = "en";
 
-// 制御チャネルは Windows の名前付きパイプなので、接続を伴うケースは Windows だけで実行する。
 const WINDOWS_ONLY = { skip: process.platform !== "win32" ? "名前付きパイプ（Windows 専用）が必要" : false };
 const OWNER = { startKey: "win32-filetime:134000000000000001" };
 const COMMAND = '"C:\\space 日\\grok.cmd"';
@@ -19,10 +18,8 @@ type SpawnImpl = typeof import("node:child_process").spawn;
 type Fake = EventEmitter & { stdin: PassThrough; stdout: PassThrough; stderr: PassThrough; unref: () => void; exitCode?: number };
 interface Bootstrap { config: any; raw: Buffer; proc: Fake; args: string[]; options: any; connect: () => Promise<net.Socket> }
 
-/** supervisor ごとの stdin 受信バイト数の合計（bootstrap 後も数える）。 */
 const totals = new WeakMap<Fake, number>();
 
-/** supervisor の代役。bootstrap（長さ付き JSON）を受け取ったら onBootstrap へ渡す。 */
 function fakeSupervisor(onBootstrap: (context: Bootstrap) => void) {
   const spawned: Fake[] = [];
   const spawnImpl = ((command: string, args: string[], options: any) => {
@@ -60,7 +57,6 @@ function spawnOwned(spawnImpl: SpawnImpl, options: Record<string, unknown> = {})
   return spawnWindowsAgent("C:\\mock", COMMAND, ARGS, { getProcessSnapshotImpl: () => OWNER, spawnImpl, closeTimeoutMs: 400, ...options });
 }
 
-/** 標準の supervisor: ready を送り、close 要求に stopped の ACK で応える。 */
 function standardSupervisor({ acknowledge = true, malformed = false, closeNaturally = false, delayedAck = false, delayedReady = false } = {}) {
   return fakeSupervisor(async ({ config, proc, args, options, connect }) => {
     assert.equal(args.includes("-ConfigBase64"), false, "control credentials must not appear in the process command line");
@@ -72,7 +68,6 @@ function standardSupervisor({ acknowledge = true, malformed = false, closeNatura
     if (closeNaturally) socket.end(JSON.stringify({ nonce: config.Nonce, state: "stopped", exitCode: 0 }) + "\n");
     socket.on("data", () => {
       const respond = () => {
-        // 停止を報告して送信側を閉じた後に close 要求が届くことがある。
         if (socket.destroyed || socket.writableEnded) return;
         if (malformed) socket.write("invalid\n");
         else if (acknowledge) send(socket, { nonce: config.Nonce, state: "stopped", exitCode: 1 });
@@ -236,7 +231,6 @@ describe("spawnWindowsAgent supervisor failures", WINDOWS_ONLY, () => {
 });
 
 describe("spawnWindowsAgent control protocol", WINDOWS_ONLY, () => {
-  /** 接続して 1 通送り、サーバーが切断するのを待つ。 */
   async function dropped(payload: (config: any) => string) {
     let closed!: Promise<unknown>;
     const { spawnImpl, spawned } = fakeSupervisor(async ({ config, connect }) => {

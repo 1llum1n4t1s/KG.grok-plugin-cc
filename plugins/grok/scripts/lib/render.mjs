@@ -1,5 +1,4 @@
 import { t } from "./i18n.mjs";
-/** 検証済み severity の並び順。 */
 function severityRank(severity) {
     return ["critical", "high", "medium", "low"].indexOf(severity);
 }
@@ -56,7 +55,7 @@ export function validateReviewResultShape(data) {
             return t("err.shape_finding_field", { index: index + 1, field: "severity" });
         }
         if (!Number.isInteger(finding.line_start) || finding.line_start < 1 ||
-            !Number.isInteger(finding.line_end) || finding.line_end < finding.line_start) {
+            !Number.isInteger(finding.line_end) || finding.line_end < 1) {
             return t("err.shape_finding_range", { index: index + 1 });
         }
         if (typeof finding.confidence !== "number" || finding.confidence < 0 || finding.confidence > 1) {
@@ -74,8 +73,8 @@ function normalizeReviewFinding(finding) {
         title: finding.title.trim(),
         body: finding.body.trim(),
         file: finding.file.trim(),
-        line_start: finding.line_start,
-        line_end: finding.line_end,
+        line_start: Math.min(finding.line_start, finding.line_end),
+        line_end: Math.max(finding.line_start, finding.line_end),
         recommendation: finding.recommendation.trim()
     };
 }
@@ -95,6 +94,11 @@ function normalizePermissionDenials(permissionDenials) {
         .filter((reason) => typeof reason === "string" && reason.trim())
         .map((reason) => reason.trim());
 }
+function fencedText(text) {
+    const longest = Math.max(2, ...(String(text).match(/`+/g) ?? []).map((run) => run.length));
+    const fence = "`".repeat(longest + 1);
+    return [`${fence}text`, text, fence];
+}
 function appendPermissionDenials(lines, permissionDenials) {
     if (permissionDenials.length === 0) {
         return;
@@ -113,10 +117,6 @@ function appendReasoningSection(lines, reasoningSummary) {
         lines.push(`- ${section}`);
     }
 }
-/**
- * 構造化レビュー結果（parseStructuredOutput の戻り値に実行状態を添えたもの）を
- * 利用者向けの Markdown へ描画する。未完了・JSON 不正・形の不一致は承認扱いにしない。
- */
 export function renderReviewResult(parsedResult, meta) {
     const unfinished = parsedResult.status && parsedResult.status !== "completed";
     const validationError = parsedResult.parsed ? validateReviewResultShape(parsedResult.parsed) : null;
@@ -136,7 +136,7 @@ export function renderReviewResult(parsedResult, meta) {
             lines.push(t("render.error", { value: parsedResult.error }));
         appendPermissionDenials(lines, normalizePermissionDenials(parsedResult.permissionDenials));
         if (parsedResult.rawOutput) {
-            lines.push("", t(unfinished ? "render.partial_message" : "render.raw_message"), "", "```text", parsedResult.rawOutput, "```");
+            lines.push("", t(unfinished ? "render.partial_message" : "render.raw_message"), "", ...fencedText(parsedResult.rawOutput));
         }
         appendReasoningSection(lines, meta.reasoningSummary ?? parsedResult.reasoningSummary);
         return `${lines.join("\n").trimEnd()}\n`;
@@ -152,7 +152,7 @@ export function renderReviewResult(parsedResult, meta) {
         ];
         appendPermissionDenials(lines, normalizePermissionDenials(parsedResult.permissionDenials));
         if (parsedResult.rawOutput) {
-            lines.push("", t("render.raw_message"), "", "```text", parsedResult.rawOutput, "```");
+            lines.push("", t("render.raw_message"), "", ...fencedText(parsedResult.rawOutput));
         }
         appendReasoningSection(lines, meta.reasoningSummary ?? parsedResult.reasoningSummary);
         return `${lines.join("\n").trimEnd()}\n`;

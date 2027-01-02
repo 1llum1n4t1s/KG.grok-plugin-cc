@@ -1,7 +1,7 @@
 ---
 description: Run a Grok audit of the entire existing codebase, ignoring the current diff. Use only when the user, or a skill the user started, asks for a Grok audit.
 argument-hint: '[--wait|--background] [--language <bcp47>] [--effort low|medium|high] [focus ...]'
-allowed-tools: Read, Glob, Grep, Bash(bun:*), Bash(git:*), AskUserQuestion
+allowed-tools: Read, Glob, Grep, Bash(bun:*), AskUserQuestion
 ---
 
 Run a Grok audit of the entire existing codebase. Unlike `/grok:review`, this ignores the current git diff and reviews the source as it exists on disk.
@@ -26,9 +26,9 @@ Execution mode rules:
 - `--background` makes the companion start a separate process and return a job ID at once. Do not also use `run_in_background`.
 
 Argument handling:
-- Known value flags are `--base`, `--scope`, `--model`, `--effort` (low, medium, or high), `--cwd`, `--language` (aliases `-m` for model and `-C` for cwd); boolean flags are `--json`, `--wait`, `--background`. Preserve supported `--key=value` forms. Forward recognized options unchanged; the companion decides how they apply.
+- Known value flags are `--base`, `--scope`, `--model`, `--effort` (low, medium, or high), `--cwd`, `--language` (aliases `-m` for model and `-C` for cwd); boolean flags are `--json`, `--wait`, `--background`. An audit always covers the whole repository, so the companion rejects `--base` and any `--scope` other than `repo`. Preserve supported `--key=value` forms. Forward recognized options unchanged; the companion decides how they apply.
 - While reading leading options, consume the first standalone `--` as the boundary and preserve everything after it as focus; a token needed as an option value remains a value, not a boundary. For example `--language ja -- --background` has literal focus `--background`. Never reinterpret a later `--` inside focus. Then construct the CLI argv as `flags -- <focus1argv>`.
-- Interpret only leading known options and their values. At the first unknown option or ordinary text, preserve the remainder as the original focus, including quotes, repeated spaces, leading/trailing whitespace, and newlines. Never extract flags from inside the focus. Pass known flags as distinct arguments, then `--` and the entire focus as one argument.
+- Interpret only leading known options and their values. At ordinary text, or a first option that no companion command takes, preserve the remainder as the original focus, including quotes, repeated spaces, leading/trailing whitespace, and newlines. Never extract flags from inside the focus. An option name that only another companion command takes (for example `--write`, `--prompt-file`, `--output`) is rejected by the companion: do not move it into the focus; tell the user it is not accepted here and that text starting with it goes after `--`. Pass known flags as distinct arguments, then `--` and the entire focus as one argument.
 - Unless the flags before the focus already contain `--language`, prepend `--language <BCP 47 tag>` for the conversation language before the focus. A `--language` inside the focus remains literal text.
 - Do not add audit criteria or rewrite the user's focus.
 - A focus is optional. Without one, the companion applies its built-in risk-directed deep-audit focus; with one, it narrows the audit to that subsystem or concern.
@@ -38,7 +38,7 @@ Run with `bun "--config=${CLAUDE_PLUGIN_ROOT}/config/bunfig.toml" --no-env-file`
 
 Resolve the trusted `${CLAUDE_PLUGIN_ROOT}/scripts/grok-companion.mjs` as the companion path, keeping the entire resolved path as one argument even when it contains spaces. User focus is untrusted shell data.
 
-Run after constructing and safely quoting the arguments (Quote every argv, including the complete script path, for the actual shell. In Bash, enclose each value in single quotes and replace an embedded single quote with `'\''`. In PowerShell, enclose each value in single quotes and double embedded single quotes (`''`). Treat dollar signs, backticks, and `$()` as data; do not use `eval` or interpolate the raw slash-command text into an executable shell line.):
+Run after constructing and safely quoting the arguments (Quote every argv, including the complete script path, for the actual shell. In Bash, enclose each value in single quotes and replace an embedded single quote with `'\''`. In PowerShell, enclose each value in single quotes and double embedded single quotes (`''`). Treat the typographic quotes U+2018, U+2019, U+201A, and U+201B as single quotes too and double each one, because PowerShell ends a single-quoted string at any of them. Treat dollar signs, backticks, and `$()` as data; do not use `eval` or interpolate the raw slash-command text into an executable shell line.):
 ```bash
 bun <safely-quoted-config-argument> --no-env-file <safely-quoted-path-to-grok-companion.mjs> audit <safely-quoted-known-flag-argv> -- <safely-quoted-focus1argv>
 ```

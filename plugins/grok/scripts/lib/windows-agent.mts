@@ -12,12 +12,12 @@ import { randomUUID } from "node:crypto";
 import childProcess from "node:child_process";
 import { t } from "./i18n.mjs";
 import { windowsHelperPath } from "./windows-helper.mjs";
-import { buildShellCommand, getProcessSnapshot } from "./process.mjs";
+import { buildShellCommand, type getProcessSnapshot } from "./process.mjs";
+import { readOwnProcessKey } from "./process-identity.mjs";
 
-/** Windowsのdirect agent専用。前景の単一セッションの agent だけをJobへ所属させ、呼び出し元の companion は含めない。 */
 export async function spawnWindowsAgent(cwd, command, args, options: WindowsAgentOptions = {}) {
-  const owner = (options.getProcessSnapshotImpl ?? getProcessSnapshot)(process.pid);
-  if (!/^win32-filetime:[0-9]+$/.test(owner?.startKey ?? "")) {
+  const ownerStartKey = options.getProcessSnapshotImpl ? options.getProcessSnapshotImpl(process.pid)?.startKey : readOwnProcessKey();
+  if (!/^win32-filetime:[0-9]+$/.test(ownerStartKey ?? "")) {
     throw new Error(t("err.windows_owner_identity"));
   }
   const env = options.env ?? process.env;
@@ -25,7 +25,7 @@ export async function spawnWindowsAgent(cwd, command, args, options: WindowsAgen
   const shell = env.ComSpec || process.env.ComSpec || path.win32.join(windowsRoot, "System32", "cmd.exe");
   const pipeName = `grok-owned-agent-${randomUUID()}`;
   const nonce = randomUUID();
-  const config = { ParentPid: process.pid, ParentStartKey: owner.startKey, Cwd: cwd,
+  const config = { ParentPid: process.pid, ParentStartKey: ownerStartKey, Cwd: cwd,
     ApplicationName: shell, CommandLine: `"${shell}" /d /s /c "${buildShellCommand(command, args)}"`,
     PipeName: pipeName, Nonce: nonce };
   const server = (options.createServerImpl ?? net.createServer)();
@@ -42,7 +42,6 @@ export async function spawnWindowsAgent(cwd, command, args, options: WindowsAgen
   let rejectReady;
   let resolveFinished;
   const ready = new Promise<void>((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
-  // ACPはspawn直後からstdioを購読する。ready待ちを開始する前の失敗も保持する。
   void ready.catch(() => {});
   const finished = new Promise<void>((resolve) => { resolveFinished = resolve; });
   const owned = {
@@ -54,7 +53,6 @@ export async function spawnWindowsAgent(cwd, command, args, options: WindowsAgen
       closeRequested = true;
       closePromise = (async () => {
         if (control && !control.destroyed) {
-          // Windows pipe shutdownは短いEOF期限で両端を閉じ得る。ACKまではwriteだけ。
           if (owned.stopConfirmed) control.end();
           else control.write(`${JSON.stringify({ method: "close" })}\n`);
         }
@@ -106,10 +104,8 @@ export async function spawnWindowsAgent(cwd, command, args, options: WindowsAgen
             clearTimeout(readyTimer);
             resolveReady();
           }
-          // cancelはcontrollerの登録・readyより先に到着できる。要求を落とさない。
           if (closeRequested) control.write(`${JSON.stringify({ method: "close" })}\n`);
         } else if (socket === control && message.state === "stopped" && Number.isInteger(message.exitCode)) {
-          // process closeやPID不在ではなく、同じhJobのActiveProcesses=0 ACKだけを採る。
           owned.stopConfirmed = true;
           socket.end();
         } else { socket.destroy(); return; }
@@ -145,7 +141,6 @@ export async function spawnWindowsAgent(cwd, command, args, options: WindowsAgen
     readyTimer = setTimeout(() => failReady(new Error(t("err.windows_supervisor_timeout"))), 10000);
     readyTimer.unref?.();
     server.on("error", failReady);
-    // nonceをargv/envへ載せない。ready前はこの長さ付きbootstrap以外を送らない。
     const bootstrap = Buffer.from(JSON.stringify(config), "utf8");
     const length = Buffer.alloc(4);
     length.writeUInt32LE(bootstrap.length);

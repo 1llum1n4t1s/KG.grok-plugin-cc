@@ -143,7 +143,6 @@ test("the protocol handshake, tool list, and errors follow MCP", { timeout: 4500
   assert.equal(await client.closed, 0);
 });
 
-// 実行を順に重ねるので、全件を並列に流すと 1 件だけのときの倍以上かかる。
 test("tool calls return Grok output, report failures, and stop on cancel and disconnect", { timeout: 90000 }, async () => {
   const workspace = makeTempDir("grok-mcp-work-");
   const review = JSON.stringify({ verdict: "approve", summary: "確認しました", findings: [], next_steps: [] });
@@ -167,7 +166,6 @@ test("tool calls return Grok output, report failures, and stop on cancel and dis
     assert.match(search.result.content[0].text, /found posts/);
     assert.match(fake.readState().prompts[0], /新機能の評判/);
 
-    // 結果はクライアントへ直接返すので、ジョブの記録には残さない。
     assert.equal(fs.existsSync(path.join(fake.env.GROK_COMPANION_PLUGIN_DATA, "grok-state")), false);
 
     scenario({ replies: [{ rpcError: "fixture failure" }] });
@@ -185,12 +183,10 @@ test("tool calls return Grok output, report failures, and stop on cancel and dis
     assert.equal(written.result.isError, false, JSON.stringify(written));
     assert.match(written.result.content[0].text, /edit allowed/);
 
-    // fake の環境には XAI_API_KEY があるので、同意が無ければ Grok を起動しない。
     const refused = await call(12, "imagine", { language: undefined, prompt: "a cat" });
     assert.equal(refused.result.isError, true);
     assert.equal(JSON.parse(refused.result.content[0].text).error.classification, "api-billing-required");
 
-    // 直前の実行の state を読まないよう、新しい agent の PID を待つ。
     const holding = (previous: number) => until(() => { const state = fake.readState(); return state?.pid !== previous && state.prompts.length ? state.pid : 0; });
     scenario({ holdPrompt: true });
     const before = fake.readState().pid;
@@ -215,7 +211,6 @@ test("tool calls return Grok output, report failures, and stop on cancel and dis
     assert.match(timedOut.result.content.at(-1).text, /Timed out after 10 seconds/);
     await until(() => isGone(timedOutPid));
 
-    // サーバー自身が強制終了されても、Grok を残さない。
     limited.send({ id: 2, method: "tools/call", params: { name: "x_search", arguments: { cwd: workspace, language: "ja", query: "q" } } });
     const orphanedPid = await holding(timedOutPid);
     limited.child.kill("SIGKILL");
@@ -229,7 +224,6 @@ test("tool calls return Grok output, report failures, and stop on cancel and dis
   }
 });
 
-// 失敗条件: 完了していた初回のレビュー本文が、JSON の訂正中の時間切れで消える。
 test("a review stopped while repairing its JSON keeps the first answer", { timeout: 45000 }, async () => {
   const workspace = makeTempDir("grok-mcp-repair-");
   const fake = installFakeGrok({ replies: [{ text: "FIRST ANSWER, not JSON" }, { text: "partial", hold: true }] });
@@ -277,7 +271,6 @@ test("imagine returns the saved path and tells where an unsaved image is", { tim
     assert.equal(unsaved.result.isError, true);
     assert.ok(unsaved.result.content.some((item) => item.text.includes(fs.realpathSync(source))), JSON.stringify(unsaved));
 
-    // 失敗条件: 生成後に時間切れになると場所が分からず、作り直しで利用枠を二重に使う。
     fs.writeFileSync(fake.env.FAKE_GROK_SCENARIO, JSON.stringify({ holdPrompt: true }));
     limited = connect({ ...env, GROK_MCP_TIMEOUT_SECONDS: "10" });
     const timedOut = await limited.request(1, "tools/call", { name: "imagine", arguments: { cwd: workspace, prompt: "cube" } });

@@ -6,7 +6,6 @@ import { fileURLToPath } from "node:url";
 
 import { makeTempDir, removeTempFixture, run } from "./helpers.mjs";
 
-// 版の更新・照合の中身は version-manifests.test.mts が直接検証する。ここは入口の配線（引数・標準出力・標準エラー・終了コード）だけを子プロセスで確かめる。
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = path.join(ROOT, "scripts", "bump-version.mjs");
 
@@ -18,7 +17,6 @@ function writeJson(filePath: string, json: unknown) {
 function makeVersionFixture(t: TestContext, packageVersion = "1.0.2") {
   const root = makeTempDir();
   t.after(() => {
-    // ホストが削除を管理する Windows 検証では専用 TEMP 内に保持する。
     if (process.platform === "win32" && process.env.GROK_BUMP_TEST_DEFER_CLEANUP === "1") return;
     removeTempFixture(root, { recursive: true, force: true });
   });

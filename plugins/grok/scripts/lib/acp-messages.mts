@@ -11,11 +11,6 @@ export function createProtocolError(message, data?: { code?: number; [key: strin
 
 export type MessageKind = "request" | "response" | "notification" | "ignored";
 
-/**
- * 受信した JSON-RPC メッセージの種類。id と method の両方があれば agent からの要求、
- * id だけなら応答、method だけなら通知、どちらも無ければ無視する。
- * メッセージが null だと `id` の参照で TypeError を投げる（呼び出し側の handleChunk が接続を閉じる）。
- */
 export function classifyMessage(message): MessageKind {
   if (message.id === undefined) return message.method ? "notification" : "ignored";
   return message.method ? "request" : "response";
@@ -25,14 +20,6 @@ export type ResponseSettlement =
   | { error: ProtocolError; promptFailure: boolean }
   | { result: unknown; promptStopReason: string | null | undefined };
 
-/**
- * JSON-RPC 応答を、保留中の要求へ渡す値へ変える。
- *
- * `promptFailure` は session/prompt の RPC エラー応答（停止確認済みの証拠になる）、
- * `promptStopReason` は session/prompt の成功応答が持つ終了理由（文字列でなければ null）。
- * session/prompt 以外の成功応答、結果がオブジェクトでない応答では undefined（証拠なし）。
- * `fallbackMessage` はエラーが message を持たないときだけ呼ぶ。
- */
 export function settleResponse(message, method: string, fallbackMessage: () => string): ResponseSettlement {
   if (message.error) {
     const error = createProtocolError(message.error.message ?? fallbackMessage(), message.error);

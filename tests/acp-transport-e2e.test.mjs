@@ -115,7 +115,6 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
   output.then(() => finish(m.id));
 });
 `;
-// Linux fixture ごとに起動した process を生成元で記録する。ほかの process の環境は走査しない。
 const fixtures = [];
 function fixture() {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "grok-transport-e2e-"));
@@ -230,7 +229,6 @@ test(`ACP direct: abort, response, timeout and exit release pending requests and
             client.options.rpcTimeoutMs = previousRpcTimeoutMs;
             fs.writeFileSync(path.join(f.cwd, "agent.jsonl.release-control"), "release");
         }
-        // timeout 後の遅延応答を読み切り、次の要求が処理できることを確認する。
         await until(() => f.logs().some((m) => m.controlFinished === heldControl.heldControl), "timed out control response sent");
         await client.request("session/new", { cwd: client.cwd, mcpServers: [] });
         assert.equal(client.pending.size, 0);
@@ -241,7 +239,6 @@ test(`ACP direct: abort, response, timeout and exit release pending requests and
             assert.equal(client.closed, true, "held request must reject after closing starts");
             if (client.exitError) {
                 assert.equal(error, client.exitError, "request must preserve its transport's terminal error");
-                // Windows supervisor の所有 Job 停止は exit 1。別の異常終了は許容しない。
                 assert.equal(process.platform, "win32");
                 assert.equal(error.message, "grok agent stdio exited unexpectedly (exit 1).");
             }

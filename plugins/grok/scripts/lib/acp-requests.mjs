@@ -3,14 +3,6 @@ import path from "node:path";
 export function buildJsonRpcError(code, message, data) {
     return data === undefined ? { code, message } : { code, message, data };
 }
-/**
- * 権限要求へ「読み取り専用なら許可、それ以外は拒否」で答える既定ハンドラ。
- *
- * ACP の options は [{optionId, name, kind}] の配列で、kind は
- * allow_once / allow_always / reject_once / reject_always のいずれか。
- * レビュー用途では書き込みを通したくないので、既定は allow_once だけを拾い、
- * 該当がなければ reject_once へ落とす。
- */
 export function createReadOnlyPermissionResponder({ allowKinds = ["allow_once"] } = {}) {
     return (params) => {
         const options = Array.isArray(params?.options) ? params.options : [];
@@ -26,16 +18,11 @@ export function createReadOnlyPermissionResponder({ allowKinds = ["allow_once"] 
         return { outcome: { outcome: "cancelled" } };
     };
 }
-/**
- * すべての権限要求を許可する応答器。書き込みを伴う task 用。
- * 同じセッションを読み取り専用で再開したときに前の許可が残らないよう、1 回だけの許可があればそれを選ぶ。
- */
 export function createAllowAllPermissionResponder() {
     const once = createReadOnlyPermissionResponder();
     const always = createReadOnlyPermissionResponder({ allowKinds: ["allow_always"] });
     return (params) => (params?.options?.some?.((option) => option?.kind === "allow_once") ? once : always)(params);
 }
-/** Windows の `\\?\` を外す。native realpath の戻りを path.resolve へ渡す前に必要。 */
 function withoutExtendedPrefix(value) {
     if (value.startsWith("\\\\?\\UNC\\"))
         return `\\\\${value.slice(8)}`;
@@ -43,15 +30,6 @@ function withoutExtendedPrefix(value) {
         return value.slice(4);
     return value;
 }
-/**
- * ワークスペース配下に解決できるパスだけを返す。
- * cwd と対象の両方を実パスで比べる。シンボリックリンクの作業ディレクトリ
- * （macOS の /tmp や /var の別名を含む）と、既に解決済みの出力先が同じ実体なら許可する。
- * 語彙上の相対が外に見えても、実体がワークスペース内なら同じ境界である。
- * 実体が外のパス、ワークスペース外へのシンボリックリンク、切れたリンクは null。
- * 未作成の末尾要素も、存在する祖先の実体がワークスペース内なら許可する。
- * native realpath の `\\?\` は比較の前に外す。付けたまま未作成の子を足すと Windows で外に見える。
- */
 export function containWorkspacePath(cwd, target) {
     if (typeof target !== "string" || !target || typeof cwd !== "string" || !cwd)
         return null;
@@ -66,7 +44,6 @@ export function containWorkspacePath(cwd, target) {
     const resolved = path.resolve(root, target);
     let existing = resolved;
     const missing = [];
-    // 未作成の write 先も、存在する最深の祖先までリンク先を確認する。
     while (true) {
         try {
             fs.lstatSync(existing);
@@ -87,7 +64,6 @@ export function containWorkspacePath(cwd, target) {
         realExisting = withoutExtendedPrefix(fs.realpathSync.native(existing));
     }
     catch (error) {
-        // dangling link は新規ファイルと区別して拒否する。
         if (error?.code === "ENOENT")
             return null;
         throw error;
@@ -98,7 +74,6 @@ export function containWorkspacePath(cwd, target) {
         return null;
     return realTarget;
 }
-/** `line`（1 始まり）と `limit` が数値のときだけ、その範囲の行を返す。どちらも無ければ全文。 */
 export function sliceLines(content, line, limit) {
     if (typeof line !== "number" && typeof limit !== "number")
         return content;
@@ -127,15 +102,6 @@ function writeTextFile(params, context) {
     fs.writeFileSync(resolved, params?.content ?? "", "utf8");
     return { result: {} };
 }
-/**
- * agent → client 方向のリクエストへの応答本体（result か error）を決める。
- *
- * ACP ではエージェントが権限確認とファイル I/O をクライアントへ問い合わせる。
- * 応答しないとエージェント側のターンが待ち続けて固まるため、
- * 未対応メソッドにも必ずエラー応答を返して打ち切る。
- * 処理中の例外（ファイル I/O の失敗、権限ハンドラの例外）は投げたままにし、
- * 呼び出し側が -32603 へ変換する。
- */
 export function answerAgentRequest(message, context) {
     switch (message.method) {
         case "session/request_permission":

@@ -31,6 +31,14 @@ test("parseCompanionArgs: 未知のオプションで始まる 1 引数は分割
   assert.deepEqual(parse(["--writer note --wait"]).positionals, ["--writer note --wait"]);
 });
 
+for (const argv of [["--write", "fix"], ["--write"], ["--output=a.png", "x"], ["--wait", "--prompt-file", "p"], ["--all", "fix"], ["--scope=a b", "x"], ["--output=foo bar", "x"], ['--json --source="C:/My Files/x" --scope branch'], ["--timeout-ms=1", "x"]]) {
+  test(`parseCompanionArgs: 受け付けない既知のオプションは断る ${JSON.stringify(argv)}`, () => assert.throws(() => parse(argv), /is not accepted by this command.*after --/));
+}
+
+for (const argv of [["--write is broken, fix it"], ["--write=true の扱いを直して"], ["--output=foo bar"], ["--scope is broken"], ["-- --scope x"], ["--", "--write"],["--writer", "x"], ["--unknown=1"], ["fix", "--write"]]) {
+  test(`parseCompanionArgs: 本文のままにする ${JSON.stringify(argv)}`, () => assert.deepEqual(parse(argv).positionals, argv[0] === "--" ? argv.slice(1) : argv));
+}
+
 test("parseCompanionArgs: 引用符と改行を原文のまま保つ", () => {
   assert.deepEqual(parse(['say "hi"\nbye']).positionals, ['say "hi"\nbye']);
 });
@@ -44,10 +52,14 @@ test("parseCompanionArgs: 複数引数はそのまま解釈する", () => {
 for (const [argv, help] of [
   [["--help"], true], [["-h"], true], [["--json", "--help"], true], [["--json --help"], true], [["--model", "fast", "-h"], true],
   [["--", "--help"], false], [["--json", "--", "-h"], false], [["--help", "me"], false], [["--help me"], false], [["fix", "--help"], false],
-  [["--language", "--help"], false], [[], false]
+  [[], false]
 ] as [string[], boolean][]) {
   test(`parseCompanionArgs: ヘルプの要求か ${JSON.stringify(argv)}`, () => assert.equal(parse(argv).help, help));
 }
+
+test("parseCompanionArgs: 値の位置の --help は値の書き忘れとして断る", () => {
+  assert.throws(() => parse(["--language", "--help"]), /--language/);
+});
 
 test("ヘルプの要求は Grok を起動せず使い方を出す", () => {
   const cli = fileURLToPath(new URL("../plugins/grok/scripts/grok-companion.mjs", import.meta.url));

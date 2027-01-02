@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `/grok:transfer` no longer drops slash commands that have arguments, and no longer sends unclosed injected text, interrupted-request lines, or answers made up by Claude Code as conversation. Tags that Claude quotes are kept, as are tags you name in backticks or inside a code block. An unclosed code block in your message no longer lets injected text through, and parts removed as possible injected text, such as tags in the middle of a line, are counted.
+- Closing tags inside a diff, the previous response, or the conversation no longer end the data block sent to Grok.
+- An option whose value was left out, as in `--model --write`, and a blank value are now errors.
+- `status`, `result`, and `cancel` now remove control characters and make bidirectional control characters visible.
+- `/grok:review` and `/grok:adversarial-review` now pre-approve only `git status` and `git diff`, and `/grok:audit` no longer pre-approves git.
+- The quoting instructions for PowerShell now also double the typographic quotes such as U+2018.
 - When no model is given, and for the `latest` and `fast` aliases, the plugin now picks the newest version among the models the session offers, so a new Grok version is used without a plugin update. An explicit model ID is still used exactly as given.
 - `setup` now lists the available models, the model used by default, and the remaining plan usage when Grok can report it.
 - `review`, `adversarial-review`, and `audit` now accept `--effort low|medium|high`, also as the `effort` argument of the MCP tools.
@@ -10,6 +16,8 @@
 - Added `/grok:transfer`, which passes the current Claude Code conversation to a new Grok session. What you and Claude wrote is sent to xAI.
 - Grok can now review the last turn each time Claude stops. This is off by default and runs only in repositories where you ran `/grok:setup --enable-review-gate` (Claude Code only).
 - Uncommitted changes can now be reviewed on macOS and Linux. Files that cannot be read safely are left out and listed in the result. Windows behaves as before.
+- `review`, `adversarial-review`, `audit`, and the stop-time review no longer run in a repository that uses git-crypt or a custom git filter, or shows traces of having used one. Repositories that only use Git LFS are reviewed as before. There is no option to override this, and a repository where no trace is left cannot be told apart.
+- A `diff.orderFile` setting that points to a missing file no longer makes a review fail.
 
 ## 1.2.9
 

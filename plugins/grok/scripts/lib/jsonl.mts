@@ -1,4 +1,3 @@
-/** 改行が届くまでは断片を保持し、完成した行だけを一度連結する。 */
 export class JsonlFramer {
   declare onLine: (line: string) => void;
   declare fragments: string[];

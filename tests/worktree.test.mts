@@ -1,10 +1,10 @@
-// Windows 以外で使う、未コミットの変更の収集。処理は OS に依らないので、どの OS でも実際の git で確かめる。
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { collectWorktreeReview, describeOmittedFiles } from "../plugins/grok/scripts/lib/worktree.mjs";
-import { initGitRepo, makeTempDir, removeTempFixture, run } from "./helpers.mjs";
+import { collectReviewContext, collectWorkingTreeSnapshot, resolveReviewTarget } from "../plugins/grok/scripts/lib/git.mjs";
+import { initGitRepo, makeTempDir, overridePlatform, removeTempFixture, run } from "./helpers.mjs";
 
 process.env.GROK_PLUGIN_LANGUAGE = "en";
 const LIMIT = 256 * 1024;
@@ -110,7 +110,6 @@ test("uncommitted work inside a submodule is reported without running its filter
 
   const omitted = () => collect().omittedFiles;
   const reported = [{ path: "module", reason: "submodule" }];
-  // filter の対象は、内容が同じなら変更ではない。
   assert.deepEqual(omitted(), []);
   write("module/lib.js", "two\n");
   assert.deepEqual(omitted(), reported, "edited");
@@ -128,7 +127,6 @@ test("uncommitted work inside a submodule is reported without running its filter
   assert.deepEqual(review.omittedFiles, reported, "filtered");
   assert.doesNotMatch(review.context, /DECRYPTED/);
   assert.equal(fs.existsSync(marker), false, "a filter of the submodule was run");
-  // index を読めず、変更の有無を確かめられない。
   fs.writeFileSync(path.join(module, ".git", "index"), "broken");
   assert.deepEqual(omitted(), reported, "unreadable");
 });
@@ -163,4 +161,157 @@ test("a diff over the limit fails instead of being cut", (t) => {
   write("a.txt", "b".repeat(5000));
   assert.match(collect().context, /b{5000}/);
   assert.throws(() => collect(2000), /Review incomplete/);
+});
+
+const settle = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);
+
+test("submodule, rename, mode, binary, and line-ending changes keep their diff form", (t) => {
+  const { root, write, git, collect } = setup(t, { ".gitattributes": "*.txt text eol=crlf\n", "old.js": "one\ntwo\nthree\n", "mode.sh": "x\n", "blob.bin": Buffer.from([0, 1, 2]), "win.txt": "a\nb\n", "auto.js": "a\nb\n" });
+  const head = git("rev-parse", "HEAD").trim();
+  git("update-index", "--add", "--cacheinfo", `160000,${head},module`);
+  git("mv", "old.js", "new.js");
+  git("update-index", "--chmod=+x", "mode.sh");
+  write("blob.bin", Buffer.from([0, 9, 9]));
+  git("add", "blob.bin");
+  const staged = collect().context.split("## Unstaged Diff")[0]!;
+  assert.equal(staged.split("\n\n").slice(1).join("\n\n").trim(), git("diff", "--cached", "--submodule=short").trim());
+  git("commit", "-m", "changes");
+  git("config", "core.autocrlf", "true");
+  write("win.txt", "a\r\nb\r\n");
+  write("auto.js", "a\r\nb\r\n");
+  const review = collect();
+  assert.deepEqual(review.state.unstaged.filter((file) => file !== "module"), []);
+  assert.ok(root);
+});
+
+test("a branch diff looks the same as git's with binary, textconv, and line-ending attributes", (t) => {
+  const { root, write, git } = setup(t, { ".gitattributes": "*.dat binary\n*.conv diff=shout\n*.txt text eol=crlf\n" });
+  git("config", "diff.shout.textconv", "sed s/a/A/");
+  git("checkout", "-b", "feature");
+  write("a.dat", "text but binary\n");
+  write("a.conv", "aaa\n");
+  write("a.txt", "a\nb\n");
+  git("add", "-A");
+  git("commit", "-m", "files");
+  const context = collectReviewContext(root, { mode: "branch", label: "branch", baseRef: "main", explicit: true }, { includeDiff: true });
+  const expected = git("diff", "--binary", "--no-ext-diff", "--no-textconv", "--submodule=short", "main..HEAD");
+  assert.ok(context.content.includes(expected), context.content);
+  assert.match(expected, /GIT binary patch/);
+  assert.match(expected, /\+aaa/);
+});
+
+test("files that git status reports as modified are never left out as unchanged", (t) => {
+  const { root, write, git, collect } = setup(t, { ".gitattributes": "*.txt text eol=crlf\n", "quick.js": "one\n", "later.js": "one\n", "eol.txt": "one\n", "auto.js": "one\n", "touched.js": "one\n" });
+  write("quick.js", "two\n");
+  settle();
+  git("config", "core.autocrlf", "true");
+  write("later.js", "two\n");
+  write("eol.txt", "two\r\n");
+  write("auto.js", "two\r\n");
+  fs.utimesSync(path.join(root, "touched.js"), new Date(), new Date());
+  const modified = ["auto.js", "eol.txt", "later.js", "quick.js"];
+  assert.deepEqual(git("status", "--porcelain").split("\n").filter(Boolean).map((line) => line.slice(3)), modified);
+  const review = collect();
+  assert.deepEqual([...review.state.unstaged].sort(), modified);
+  assert.deepEqual(review.omittedFiles, []);
+  if (process.platform === "win32") assert.deepEqual([...collectWorkingTreeSnapshot(root).state.unstaged].sort(), modified);
+});
+
+const OLD = new Date("1985-10-26T00:00:00Z");
+
+function bothRoutes(root: string) {
+  const routes: { context: string }[] = [collectWorktreeReview(root, LIMIT)];
+  if (process.platform === "win32") {
+    const snapshot = collectWorkingTreeSnapshot(root);
+    const diffs = snapshot.buildDiffs();
+    routes.push({ context: diffs.stagedDiff + diffs.unstagedDiff });
+  }
+  return routes;
+}
+
+test("edits that keep an old timestamp are shown when git reports them", (t) => {
+  const { root, write, git } = setup(t, { "replaced.js": "one\n", "kept.js": "one\n" });
+  for (const name of ["replaced.js", "kept.js"]) fs.utimesSync(path.join(root, name), OLD, OLD);
+  git("add", "--renormalize", ".");
+  git("status");
+  settle();
+  write("next.tmp", "two\n");
+  fs.renameSync(path.join(root, "next.tmp"), path.join(root, "replaced.js"));
+  write("kept.js", "edited\n");
+  for (const name of ["replaced.js", "kept.js"]) fs.utimesSync(path.join(root, name), OLD, OLD);
+  assert.match(git("diff-files", "--name-only"), /kept\.js\nreplaced\.js/);
+  for (const review of bothRoutes(root)) {
+    assert.match(review.context, /\+two/);
+    assert.match(review.context, /\+edited/);
+  }
+});
+
+test("a missing relative diff.orderFile does not stop any review", (t) => {
+  const { root, write, git } = setup(t, { "app.js": "one\n" });
+  git("checkout", "-q", "-b", "feature");
+  write("app.js", "two\n");
+  git("commit", "-q", "-am", "two");
+  git("config", "diff.orderFile", "missing/order.txt");
+  write("app.js", "three\n");
+  for (const route of process.platform === "win32" ? ["git", "helper"] : ["git"]) {
+    const restore = route === "git" ? overridePlatform("linux") : () => {};
+    try {
+      assert.match(collectReviewContext(root, { mode: "working-tree", label: "working tree diff", explicit: true }).content, /\+three/);
+      assert.match(collectReviewContext(root, { mode: "branch", label: "branch", baseRef: "main", explicit: true }, { includeDiff: true }).content, /\+two/);
+    } finally { restore(); }
+  }
+});
+
+test("the directory depth of a tree is not passed to a function as one argument per folder", (t) => {
+  const names = Array.from({ length: 300 }, (_, at) => `d${at}/f.js`);
+  const { root, write, git } = setup(t, { "app.js": "one\n" });
+  for (const name of names) write(name, `${name}\n`);
+  git("add", "-A");
+  const original = Math.max;
+  let widest = 0;
+  t.mock.method(Math, "max", (...values: number[]) => {
+    widest = original(widest, values.length);
+    return values.reduce((a, b) => original(a, b), -Infinity);
+  });
+  collectWorktreeReview(root, LIMIT);
+  assert.ok(widest < names.length, String(widest));
+});
+
+test("a branch comparison does not stop on an unresolved conflict in the index", (t) => {
+  const { root, write, git } = setup(t, { "app.js": "one\n" });
+  git("checkout", "-q", "-b", "feature");
+  git("checkout", "-q", "-b", "other");
+  write("app.js", "other\n");
+  git("commit", "-q", "-am", "other");
+  git("checkout", "-q", "feature");
+  write("app.js", "mine\n");
+  git("commit", "-q", "-am", "mine");
+  assert.notEqual(run("git", ["merge", "other"], { cwd: root }).status, 0);
+  assert.match(git("ls-files", "-u"), /app\.js/);
+  for (const route of process.platform === "win32" ? ["git", "helper"] : ["git"]) {
+    const restore = route === "git" ? overridePlatform("linux") : () => {};
+    try {
+      for (const options of [{ scope: "branch" }, { base: "main" }]) {
+        const context = collectReviewContext(root, resolveReviewTarget(root, options), { includeDiff: true });
+        assert.ok(context.changedFiles.includes("app.js"));
+        assert.match(context.content, /\+mine/);
+      }
+    } finally { restore(); }
+  }
+});
+
+test("unchanged converted and large files stay listed in a repository without filters", (t) => {
+  const { root, write, git } = setup(t, { ".gitattributes": "*.u16 working-tree-encoding=UTF-16LE-BOM\n" });
+  git("checkout", "-q", "-b", "feature");
+  git("config", "core.autocrlf", "true");
+  write("wide.u16", Buffer.from("\ufeffwide\r\n", "utf16le"));
+  write("large.bin", Buffer.alloc(33 * 1024 * 1024));
+  write("large.txt", "line\r\n".repeat(6 * 1024 * 1024));
+  write("crlf.txt", "line\r\n");
+  git("add", "-A");
+  git("commit", "-q", "-m", "files");
+  settle();
+  git("status");
+  const context = collectReviewContext(root, resolveReviewTarget(root, { base: "main" }), { includeDiff: false });
+  assert.deepEqual([...context.changedFiles].sort(), ["crlf.txt", "large.bin", "large.txt", "wide.u16"]);
 });

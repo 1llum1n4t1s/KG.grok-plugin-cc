@@ -17,7 +17,6 @@ const localesDirectory = path.join(scriptsDirectory, "locales");
 const dictionary = (tag: string): Record<string, string> => JSON.parse(fs.readFileSync(path.join(localesDirectory, `${tag}.json`), "utf8"));
 const placeholders = (text: string) => [...text.matchAll(/\{([A-Za-z0-9_]+)\}/g)].map(match => match[1]).sort();
 
-/** 表示言語を一時的に差し替える。同期処理の間だけ有効で、必ず元に戻す。 */
 function withLanguage<T>(language: string, run: () => T): T {
   const previous = process.env.GROK_PLUGIN_LANGUAGE;
   process.env.GROK_PLUGIN_LANGUAGE = language;
@@ -156,7 +155,6 @@ describe("t", () => {
   });
 });
 
-// 次の 2 つは render・shell-allowlist・git の表示言語切替を通す。各モジュールの単位と重複する。
 describe("display language reaches the rest of the plugin", () => {
   const parsed = { verdict: "needs-attention", summary: "S", next_steps: ["N"], findings: [{
     severity: "high", title: "T", body: "B", file: "a.ts", line_start: 1, line_end: 2, confidence: 0.9, recommendation: "R" }] };

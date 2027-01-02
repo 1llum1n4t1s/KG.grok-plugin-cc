@@ -1,6 +1,5 @@
 import type { ProcessOptions } from "./process.mjs";
 interface GitOptions extends ProcessOptions {
-  /** 解決済みの repo root。渡されたときは collectWorkingTreeSnapshot が ensureGitRepository を省く。 */
   repoRoot?: string;
   base?: string;
   scope?: string;
@@ -10,22 +9,23 @@ interface GitOptions extends ProcessOptions {
   includeDiff?: boolean;
   maxInlineDiffBytes?: number;
   maxInlineFiles?: number;
-  /** false のとき表示用 diff で core.quotePath=false を渡し、非 ASCII 名の八進引用を外す。 */
   quotePaths?: boolean;
 }
+import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 import { t } from "./i18n.mjs";
 import { formatCommandFailure, runCommand } from "./process.mjs";
+import { resolveGitCommand, withoutIndex, withoutRepositoryVariables } from "./git-env.mjs";
 import { withoutOwnState } from "./state.mjs";
 import { windowsHelperPath } from "./windows-helper.mjs";
-import { collectWorktreeReview, type WorktreeReview } from "./worktree.mjs";
+import { collectWorktreeReview, isBinaryForConversion, lineEndingRule, toCommitted, type WorktreeReview } from "./worktree.mjs";
 import {
   READ_ONLY_GIT_GLOBAL_ARGS, buildReadOnlyGitArgs, buildReplacementPatch, displayPath, escapeFormatControls,
   findBranchComparisonProblem, isSafeSnapshotPathList, parseAttributeRecords, parseHeadRecords, parseIndexRecords,
-  parseSnapshotConfig, readOnlyGitViolation, toGitCleanForm
+  parseSnapshotConfig, readOnlyGitViolation
 } from "./git-parse.mjs";
 
 export { READ_ONLY_GIT_GLOBAL_ARGS };
@@ -33,7 +33,7 @@ export { READ_ONLY_GIT_GLOBAL_ARGS };
 const DEFAULT_INLINE_DIFF_MAX_FILES = 2;
 const DEFAULT_INLINE_DIFF_MAX_BYTES = 256 * 1024;
 const MAX_REPO_LISTING_ENTRIES = 2000;
-// 作業ツリーの内容と index の blob を全て保持するため、合計量に上限を置く。
+const MAX_BRANCH_SUMMARY_ENTRIES = 200;
 const MAX_SNAPSHOT_TOTAL_BYTES = 8 * 1024 * 1024;
 
 function validateSnapshotPaths(relativePaths) {
@@ -66,24 +66,21 @@ export function readWindowsWorkingTreeFiles(repoRoot, relativePaths) {
   return files;
 }
 
-// spawnSync の maxBuffer 既定は 1MiB しかなく、数万ファイルのリポジトリでは
-// `git ls-files` の出力がそれを超えて ENOBUFS で監査ごと落ちる。
-// 一覧は表示前に MAX_REPO_LISTING_ENTRIES で切るので、取得側は広めに取る。
 const MAX_FILE_LISTING_BYTES = 64 * 1024 * 1024;
 
 function readOnlyGitArgs(args, options: GitOptions = {}) {
   const violation = readOnlyGitViolation(args);
   if (violation === "worktree_filters") throw new Error(t("err.review_incomplete", { reason: t("err.review_worktree_filters") }));
   if (violation === "submodule_diff") throw new Error(t("err.review_incomplete", { reason: t("err.review_submodule_diff") }));
-  // 双方向制御などの書式文字は引用されないため、受け取ったあとで逃がす（git()）。
   return buildReadOnlyGitArgs(args, options.quotePaths);
 }
 
-// Git is directly executable on Windows. Repository-derived arguments must never pass through a shell.
 function git(cwd, args, options: GitOptions = {}) {
   const { quotePaths, ...commandOptions } = options;
-  const result = runCommand("git", readOnlyGitArgs(args, { quotePaths }), {
-    cwd, ...commandOptions, timeout: options.timeout, env: { ...process.env, ...commandOptions.env, LC_ALL: "C" }, shell: false
+  const gitArgs = readOnlyGitArgs(args, { quotePaths });
+  const env = { ...withoutRepositoryVariables(process.env), ...(args[0] === "diff" ? withoutIndex() : {}), ...commandOptions.env, LC_ALL: "C" };
+  const result = runCommand(resolveGitCommand(env), gitArgs, {
+    cwd, ...commandOptions, timeout: options.timeout, env, shell: false
   });
   assertGitStarted(result, cwd);
   if (result.status !== 0 && /unknown option[^\r\n]*--no-lazy-fetch/.test(result.stderr)) {
@@ -105,7 +102,6 @@ function gitChecked(cwd, args, options: GitOptions = {}) {
 function assertGitStarted(result, cwd) {
   if (result.error) {
     const code = "code" in result.error ? result.error.code : null;
-    // 出力上限は呼出し元が軽量コンテキストへ切り替えるため、起動失敗にしない。
     if (code === "ENOBUFS") return;
     if (code === "ENOENT") {
       try {
@@ -121,10 +117,9 @@ function assertGitStarted(result, cwd) {
 }
 
 function assertReadOnlyGitSupport(cwd, options: GitOptions = {}) {
-  // 成功経路の追加 spawn と PATH/cwd をまたぐ能力キャッシュを避け、失敗時だけ
-  // 同じ探索環境で実機能を調べる。repo/object を読まないため取得処理は起きない。
-  const probe = runCommand("git", ["--no-pager", "--no-lazy-fetch", "--version"], {
-    cwd, env: { ...process.env, ...options.env, LC_ALL: "C" }, shell: false, timeout: 10000
+  const env = { ...withoutRepositoryVariables(process.env), ...options.env, LC_ALL: "C" };
+  const probe = runCommand(resolveGitCommand(env), ["--no-pager", "--no-lazy-fetch", "--version"], {
+    cwd, env, shell: false, timeout: 10000
   });
   assertGitStarted(probe, cwd);
   if (probe.status !== 0 && /unknown option[^\r\n]*--no-lazy-fetch/.test(probe.stderr)) {
@@ -135,14 +130,6 @@ function assertReadOnlyGitSupport(cwd, options: GitOptions = {}) {
   }
 }
 
-/**
- * `git ... -z` のパス一覧を名前の配列にする。
- * -z なしだと core.quotePath=true（Git 既定）で非 ASCII が "\346..." と引用されるため -z で受け取る。
- * 名前の先頭・末尾の空白も保つよう、出力全体の trim はしない。
- * nulRecords は末尾 NUL を必須とする working-tree 用の厳格な検査なので、ここでは使わない。
- * UTF-8 として不正なバイト列の名前は U+FFFD に置き換わる（8 進引用のような可逆表現は失う）。
- * 一覧はレビューの参考情報で、Git への再入力には使わないため、失敗にはせず劣化表示として許容する。
- */
 function splitNulPaths(output) {
   return String(output ?? "").split("\0").filter(Boolean);
 }
@@ -170,7 +157,6 @@ function normalizeMaxInlineDiffBytes(value) {
 function collectBoundedGitOutput(cwd, args, maxBytes, options: GitOptions = {}) {
   const result = git(cwd, args, { ...options, maxBuffer: maxBytes + 1 });
   if (result.error && (result.error as NodeJS.ErrnoException).code === "ENOBUFS") {
-    // 途中で切れた出力は再利用せず、強制インライン時だけ従来の取得へ戻す。
     return { bytes: maxBytes + 1, stdout: null };
   }
   if (result.error) {
@@ -195,8 +181,7 @@ function buildBranchComparison(cwd, baseRef) {
 }
 
 function assertCompleteBranchComparison(cwd, comparison) {
-  // raw の object 比較は内容変換を行わない。モード変更・削除も両側で検査する。
-  const result = gitChecked(cwd, ["diff", "--raw", "--no-renames", "-z", comparison.commitRange], {
+  const result = gitChecked(cwd, ["diff", "--raw", "--no-abbrev", "--no-renames", "-z", comparison.commitRange], {
     maxBuffer: MAX_FILE_LISTING_BYTES
   });
   const problem = findBranchComparisonProblem(result.stdout);
@@ -217,25 +202,20 @@ export function ensureGitRepository(cwd, options: GitOptions = {}) {
   return result.stdout.trim();
 }
 
+function existingBranch(cwd: string, name: string): string | null {
+  const exists = (ref: string) => git(cwd, ["show-ref", "--verify", "--quiet", ref]).status === 0;
+  if (exists(`refs/heads/${name}`)) return name;
+  return exists(`refs/remotes/origin/${name}`) ? `origin/${name}` : null;
+}
+
 export function detectDefaultBranch(cwd) {
   const symbolic = git(cwd, ["symbolic-ref", "refs/remotes/origin/HEAD"]);
-  if (symbolic.status === 0) {
-    const remoteHead = symbolic.stdout.trim();
-    if (remoteHead.startsWith("refs/remotes/origin/")) {
-      return remoteHead.replace("refs/remotes/origin/", "");
-    }
-  }
-
-  const candidates = ["main", "master", "trunk"];
-  for (const candidate of candidates) {
-    const local = git(cwd, ["show-ref", "--verify", "--quiet", `refs/heads/${candidate}`]);
-    if (local.status === 0) {
-      return candidate;
-    }
-    const remote = git(cwd, ["show-ref", "--verify", "--quiet", `refs/remotes/origin/${candidate}`]);
-    if (remote.status === 0) {
-      return `origin/${candidate}`;
-    }
+  const remoteHead = symbolic.status === 0 ? symbolic.stdout.trim() : "";
+  const prefix = "refs/remotes/origin/";
+  const names = [...(remoteHead.startsWith(prefix) ? [remoteHead.slice(prefix.length)] : []), "main", "master", "trunk"];
+  for (const name of names) {
+    const found = existingBranch(cwd, name);
+    if (found) return found;
   }
 
   throw new Error(t("err.git_default_branch_undetected"));
@@ -249,7 +229,6 @@ export function getWorkingTreeState(cwd) {
   return collectUncommittedChanges(ensureGitRepository(cwd), DEFAULT_INLINE_DIFF_MAX_BYTES).state;
 }
 
-// reason は辞書キー（err.snapshot_*）のリテラルを渡す。i18n テストの走査がキー参照を拾えるようにするため。
 function incompleteSnapshot(reasonKey) {
   return new Error(t("err.review_incomplete", { reason: t(reasonKey) }));
 }
@@ -268,9 +247,11 @@ function workingTreeMetadata(repoRoot, options: GitOptions = {}) {
   const indexText = gitChecked(repoRoot, ["ls-files", "--stage", "-v", "-z"], listing).stdout;
   const headText = gitChecked(repoRoot, ["ls-tree", "-r", "-z", "HEAD"], listing).stdout;
   const untracked = withoutOwnState(repoRoot, nulRecords(gitChecked(repoRoot, ["ls-files", "--others", "--exclude-standard", "-z"], listing).stdout));
-  const config = git(repoRoot, ["config", "--null", "--get-regexp", "^core\\.(autocrlf|eol|filemode|symlinks|ignorestat)$"], listing);
+  const config = git(repoRoot, ["config", "--null", "--get-regexp", "^(core\\.(autocrlf|eol|filemode|symlinks|ignorestat)|attr\\.tree)$"], listing);
   if (config.status !== 0 && !(config.status === 1 && !config.stdout && !config.stderr)) throw incompleteSnapshot("err.snapshot_config_lookup");
-  const configRecords = nulRecords(config.stdout);
+  const allConfigRecords = nulRecords(config.stdout);
+  const attrTree = allConfigRecords.some((record) => record.startsWith("attr.tree\n"));
+  const configRecords = allConfigRecords.filter((record) => !record.startsWith("attr.tree\n"));
   const parsedConfig = parseSnapshotConfig(configRecords);
   if (!parsedConfig.ok) throw incompleteSnapshot(parsedConfig.reason === "config_invalid" ? "err.snapshot_config_invalid" : "err.snapshot_config_unsupported");
   const { fileModeDisabled, autoCrlf } = parsedConfig;
@@ -282,16 +263,20 @@ function workingTreeMetadata(repoRoot, options: GitOptions = {}) {
   if (!parsedHead.ok) throw incompleteSnapshot("err.snapshot_head_entry");
   const { headFiles } = parsedHead;
   const paths = listUniqueFiles([...index.keys()], untracked);
-  validateSnapshotPaths(listUniqueFiles([...headFiles.keys()], paths));
+  validateSnapshotPaths([...headFiles.keys()]);
+  validateSnapshotPaths(paths);
   if (paths.length > MAX_REPO_LISTING_ENTRIES || new Set(untracked).size !== untracked.length || untracked.some((name) => index.has(name))) throw incompleteSnapshot("err.snapshot_inventory");
-  const attributes = gitChecked(repoRoot, ["check-attr", "--all", "-z", "--stdin"], {
-    ...listing, input: paths.length ? `${paths.join("\0")}\0` : ""
+  const checkAttributes = (global: string[], env?: NodeJS.ProcessEnv) => gitChecked(repoRoot, [...global, "check-attr", "--all", "-z", "--stdin"], {
+    ...listing, ...(env ? { env: { ...listing.env, ...env } } : {}), input: paths.length ? `${paths.join("\0")}\0` : ""
   }).stdout;
-  const attributeRecords = nulRecords(attributes);
-  const parsedAttributes = parseAttributeRecords(attributeRecords);
-  if (!parsedAttributes.ok) throw incompleteSnapshot(parsedAttributes.reason === "attributes_invalid" ? "err.snapshot_attributes_invalid" : "err.snapshot_attributes_unsupported");
-  const { rawPaths } = parsedAttributes;
-  return { objectFormat, index, headFiles, untracked, paths, autoCrlf, rawPaths,
+  const source = process.env.GIT_ATTR_SOURCE;
+  const attributes = [checkAttributes([]), ...(attrTree ? [checkAttributes(["-c", "attr.tree="])] : []),
+    ...(source !== undefined ? [checkAttributes([], { GIT_ATTR_SOURCE: source })] : [])];
+  const parsed = attributes.map((output) => parseAttributeRecords(nulRecords(output)));
+  const refused = parsed.find((result) => !result.ok);
+  if (refused) throw incompleteSnapshot(refused.reason === "attributes_invalid" ? "err.snapshot_attributes_invalid" : "err.snapshot_attributes_unsupported");
+  const { lineEndings } = parsed[0]!;
+  return { objectFormat, index, headFiles, untracked, paths, autoCrlf, lineEndings,
     identity: JSON.stringify([head.stdout, objectFormat, indexText, headText, untracked, config.stdout, attributes]) };
 }
 
@@ -304,24 +289,22 @@ function immutableBlob(repoRoot, oid, objectFormat, cache, options: GitOptions =
   return cacheBlob(cache, oid, content);
 }
 
+function rawBlob(repoRoot, oid, cache, options: GitOptions) {
+  const content = Buffer.from(gitChecked(repoRoot, ["cat-file", "blob", oid], {
+    ...options, encoding: "latin1", maxBuffer: MAX_SNAPSHOT_TOTAL_BYTES + 1024
+  }).stdout, "latin1");
+  return isUtf8(content) ? cacheBlob(cache, oid, content) : content;
+}
+
 function blobOid(objectFormat, content) {
   return createHash(objectFormat).update(`blob ${content.length}\0`).update(content).digest("hex");
 }
 
-// 取得元が cat-file でも作業ツリーからの再構成でも、同じ合計上限を通すため登録を 1 か所にする。
 function cacheBlob(cache, oid, content) {
   if (cache.totalBytes + content.length > MAX_SNAPSHOT_TOTAL_BYTES) throw incompleteSnapshot("err.snapshot_blob_size");
   cache.entries.set(oid, content);
   cache.totalBytes += content.length;
   return content;
-}
-
-function cleanOrdinaryAutoCrlf(bytes, indexedBytes) {
-  const cleaned = toGitCleanForm(bytes, indexedBytes);
-  if (cleaned.ok) return cleaned.bytes;
-  if (cleaned.reason === "binary_conversion") throw incompleteSnapshot("err.snapshot_binary_conversion");
-  if (cleaned.reason === "crlf_index") throw incompleteSnapshot("err.snapshot_crlf_index");
-  throw incompleteSnapshot("err.snapshot_bare_cr");
 }
 
 function replacementPatch(name, before, after, oldMode = "100644", newMode = "100644") {
@@ -349,18 +332,24 @@ export function collectWorkingTreeSnapshot(cwd, options: GitOptions = {}) {
     if (indexed) {
       let bytes = files.get(name);
       let actual = bytes === null ? null : blobOid(metadata.objectFormat, bytes);
-      // AUTO では binary は変換されず、index に同じ CRLF があれば変換も抑止される。
-      // raw OID の一致は全ての accepted AUTO 属性で clean と証明でき、blob の UTF-8 解釈も不要。
-      if (actual !== indexed.oid && bytes !== null && metadata.autoCrlf && !metadata.rawPaths.has(name)) {
-        // 変更の無い CRLF ファイルごとに cat-file を起動すると遅いので、
-        // LF 形の OID が一致したら、それを index の blob そのものとして使う。
-        if (!blobs.entries.has(indexed.oid)) {
-          const lf = Buffer.from(bytes.toString("utf8").replace(/\r\n/g, "\n"), "utf8");
-          if (blobOid(metadata.objectFormat, lf) === indexed.oid) cacheBlob(blobs, indexed.oid, lf);
+      if (actual !== indexed.oid && bytes !== null) {
+        const attributes = metadata.lineEndings.get(name) ?? {};
+        const settings = { autocrlf: metadata.autoCrlf };
+        const rule = lineEndingRule(attributes, settings);
+        if (rule !== "never" && bytes.includes("\r\n")) {
+          let crlfInIndex = false;
+          if (rule === "auto" && !isBinaryForConversion(bytes.toString("latin1"))) {
+            if (!blobs.entries.has(indexed.oid)) {
+              const lf = Buffer.from(bytes.toString("latin1").replaceAll("\r\n", "\n"), "latin1");
+              if (blobOid(metadata.objectFormat, lf) === indexed.oid) cacheBlob(blobs, indexed.oid, lf);
+            }
+            const blob = (blobs.entries.get(indexed.oid) ?? rawBlob(repoRoot, indexed.oid, blobs, options)).toString("latin1");
+            crlfInIndex = blob.includes("\r\n") && !isBinaryForConversion(blob);
+          }
+          bytes = toCommitted(bytes, null, attributes, settings, crlfInIndex)!;
+          cleanFiles.set(name, bytes);
+          actual = blobOid(metadata.objectFormat, bytes);
         }
-        bytes = cleanOrdinaryAutoCrlf(bytes, immutableBlob(repoRoot, indexed.oid, metadata.objectFormat, blobs, options));
-        cleanFiles.set(name, bytes);
-        actual = blobOid(metadata.objectFormat, bytes);
       }
       if (actual !== indexed.oid) unstaged.push(name);
     }
@@ -371,7 +360,6 @@ export function collectWorkingTreeSnapshot(cwd, options: GitOptions = {}) {
     if (bytes === null) return [];
     return [{ path: name, mode: metadata.index.get(name)?.mode ?? "100644", content: bytes.toString("base64") }];
   });
-  // state は binary を含め全 byte を観測する。patch は必要な呼出元だけが生成する。
   const buildDiffs = () => {
     let stagedDiff = "";
     let unstagedDiff = "";
@@ -390,36 +378,25 @@ export function collectWorkingTreeSnapshot(cwd, options: GitOptions = {}) {
   return { files: entries, state, buildDiffs };
 }
 
-/** Windows は内容の snapshot、ほかの OS は組み立て済みの差分。 */
 type UncommittedChanges = ReturnType<typeof collectWorkingTreeSnapshot> | WorktreeReview;
 
 function collectUncommittedChanges(repoRoot: string, maxInlineDiffBytes: number): UncommittedChanges {
   return process.platform === "win32" ? collectWorkingTreeSnapshot(repoRoot, { repoRoot }) : collectWorktreeReview(repoRoot, maxInlineDiffBytes);
 }
 
-/**
- * 取得済みの完全 snapshot からレビュー用の差分本文を組み立てる。
- * 取り直した snapshot でも再利用した snapshot でも、差分生成とサイズ上限の検査を必ず通す。
- */
 function buildWorkingTreeReviewSnapshot(snapshot: ReturnType<typeof collectWorkingTreeSnapshot>, options: GitOptions = {}) {
   const { stagedDiff, unstagedDiff } = snapshot.buildDiffs();
   const untrackedPaths = new Set(snapshot.state.untracked);
   const untracked = snapshot.files.filter((file) => untrackedPaths.has(file.path)).map((file) =>
     replacementPatch(file.path, null, Buffer.from(file.content, "base64"), "100644", file.mode)).join("\n");
-  const context = [formatSection("Staged Diff", stagedDiff), formatSection("Unstaged Diff", unstagedDiff),
-    formatSection("Untracked Files", untracked)].join("\n");
+  const context = escapeFormatControls([formatSection("Staged Diff", stagedDiff), formatSection("Unstaged Diff", unstagedDiff),
+    formatSection("Untracked Files", untracked)].join("\n"));
   if (Buffer.byteLength(context) > normalizeMaxInlineDiffBytes(options.maxInlineDiffBytes)) throw incompleteSnapshot("err.snapshot_inline_size");
   return { context, state: snapshot.state };
 }
 
-/**
- * 自動スコープで dirty と判定した target に、判定に使った完全 snapshot を結び付ける。
- * collectReviewContext は target をそのまま戻り値へ含めるため、target の列挙可能プロパティに
- * すると最大 8MiB の内容が残ってしまう。target をキーにした WeakMap で保持し、取り出したら破棄する。
- */
 const resolvedWorkingTreeSnapshots = new WeakMap<object, { repoRoot: string; snapshot: UncommittedChanges }>();
 
-/** target に結び付いた snapshot を取り出して破棄する。repoRoot が一致するときだけ使う。 */
 function takeResolvedWorkingTreeSnapshot(target, repoRoot) {
   if (!target || typeof target !== "object") return null;
   const held = resolvedWorkingTreeSnapshots.get(target);
@@ -443,6 +420,10 @@ export function resolveReviewTarget(cwd, options: GitOptions = {}): ReviewTarget
   const baseRef = options.base ?? null;
   const supportedScopes = new Set(["auto", "working-tree", "branch", "repo"]);
 
+  if (!supportedScopes.has(requestedScope)) {
+    throw new Error(t("err.git_unsupported_scope", { scope: requestedScope }));
+  }
+
   if (requestedScope === "repo") {
     if (baseRef) {
       throw new Error(t("err.git_base_with_repo_scope"));
@@ -455,6 +436,9 @@ export function resolveReviewTarget(cwd, options: GitOptions = {}): ReviewTarget
   }
 
   if (baseRef) {
+    if (requestedScope === "working-tree") {
+      throw new Error(t("err.base_scope"));
+    }
     return {
       mode: "branch",
       label: `branch diff against ${baseRef}`,
@@ -471,10 +455,6 @@ export function resolveReviewTarget(cwd, options: GitOptions = {}): ReviewTarget
     };
   }
 
-  if (!supportedScopes.has(requestedScope)) {
-    throw new Error(t("err.git_unsupported_scope", { scope: requestedScope }));
-  }
-
   if (requestedScope === "branch") {
     const detectedBase = detectDefaultBranch(cwd);
     return {
@@ -485,7 +465,6 @@ export function resolveReviewTarget(cwd, options: GitOptions = {}): ReviewTarget
     };
   }
 
-  // 完全な snapshot を取り、dirty なら収集側で 1 回だけ再利用する。
   const snapshot = collectUncommittedChanges(repoRoot, normalizeMaxInlineDiffBytes(options.maxInlineDiffBytes));
   if (snapshot.state.isDirty) {
     const target = {
@@ -503,7 +482,6 @@ export function resolveReviewTarget(cwd, options: GitOptions = {}): ReviewTarget
     label: `branch diff against ${detectedBase}`,
     baseRef: detectedBase,
     explicit: false,
-    // 変わったかどうかを確かめられないファイルがあったので、コミット済みの差分だけを見たことと合わせて知らせる。
     ...("omittedFiles" in snapshot && snapshot.omittedFiles.length ? { omittedFiles: snapshot.omittedFiles } : {})
   };
 }
@@ -512,47 +490,43 @@ function formatSection(title, body) {
   return [`## ${title}`, "", body.trim() ? body : "(none)", ""].join("\n");
 }
 
-// 唯一の呼出元 collectReviewContext が比較・変更一覧・現在のブランチを取得済みなので、
-// ここでは取り直さない（Git の起動回数を増やさない）。
 function collectBranchContext(cwd, baseRef, currentBranch, options: GitOptions & { comparison: ReturnType<typeof buildBranchComparison>; changedFiles: string[] }) {
   const includeDiff = options.includeDiff !== false;
   const { comparison, changedFiles } = options;
-  const logOutput = gitChecked(cwd, ["log", "--oneline", "--decorate", comparison.commitRange]).stdout.trim();
-  const diffStat = gitChecked(cwd, ["diff", "--stat", comparison.commitRange], { quotePaths: false }).stdout.trim();
+  const limit = MAX_BRANCH_SUMMARY_ENTRIES;
+  let logOutput = gitChecked(cwd, ["log", "--oneline", "--decorate", "-n", String(limit), comparison.commitRange]).stdout.trim();
+  if (logOutput.split("\n").length >= limit) {
+    const rest = Number(gitChecked(cwd, ["rev-list", "--count", comparison.commitRange]).stdout.trim()) - limit;
+    if (rest > 0) logOutput += `\n(+${rest} more commits)`;
+  }
+  const diffStat = gitChecked(cwd, ["diff", "--stat", `--stat-count=${limit}`, comparison.commitRange], { quotePaths: false }).stdout.trim();
+  const lastSection = includeDiff
+    ? formatSection(
+        "Branch Diff",
+        options.diffOutput ?? gitChecked(cwd, ["diff", "--binary", "--no-ext-diff", "--submodule=short", comparison.commitRange], { quotePaths: false }).stdout
+      )
+    : formatSection("Changed Files", formatCappedListing(changedFiles,
+        `git ${READ_ONLY_GIT_GLOBAL_ARGS.join(" ")} diff --no-ext-diff --no-textconv ${comparison.commitRange} --name-only`));
 
   return {
     mode: "branch",
     summary: `Reviewing branch ${currentBranch} against ${baseRef} from merge-base ${comparison.mergeBase}.`,
-    content: includeDiff
-      ? [
-          formatSection("Commit Log", logOutput),
-          formatSection("Diff Stat", diffStat),
-          formatSection(
-            "Branch Diff",
-            options.diffOutput ?? gitChecked(cwd, ["diff", "--binary", "--no-ext-diff", "--submodule=short", comparison.commitRange], { quotePaths: false }).stdout
-          )
-        ].join("\n")
-      : [
-          formatSection("Commit Log", logOutput),
-          formatSection("Diff Stat", diffStat),
-          formatSection("Changed Files", changedFiles.map(displayPath).join("\n"))
-        ].join("\n"),
+    content: escapeFormatControls([formatSection("Commit Log", logOutput), formatSection("Diff Stat", diffStat), lastSection].join("\n")),
     changedFiles,
     comparison
   };
 }
 
-function formatCappedListing(entries) {
+function formatCappedListing(entries, command: string) {
   if (entries.length <= MAX_REPO_LISTING_ENTRIES) {
     return entries.map(displayPath).join("\n");
   }
   const shown = entries.slice(0, MAX_REPO_LISTING_ENTRIES);
-  return [...shown.map(displayPath), `(+${entries.length - shown.length} more files - run \`git ls-files\` for the full list)`].join("\n");
+  return [...shown.map(displayPath), `(+${entries.length - shown.length} more files - run \`${command}\` for the full list)`].join("\n");
 }
 
-// リポジトリ監査は差分を渡さない。棚卸し（ファイル一覧と直近ログ）だけを渡し、
-// 中身は Grok が read-only コマンドで自分で読む前提にする。
 function collectRepoContext(cwd) {
+  const listCommand = `git ${READ_ONLY_GIT_GLOBAL_ARGS.join(" ")} ls-files`;
   const listingOptions = { maxBuffer: MAX_FILE_LISTING_BYTES };
   const trackedFiles = splitNulPaths(gitChecked(cwd, ["ls-files", "-z"], listingOptions).stdout);
   const untrackedFiles = withoutOwnState(cwd, splitNulPaths(gitChecked(cwd, ["ls-files", "--others", "--exclude-standard", "-z"], listingOptions).stdout));
@@ -561,11 +535,11 @@ function collectRepoContext(cwd) {
   return {
     mode: "repo",
     summary: `Auditing the full repository: ${trackedFiles.length} tracked and ${untrackedFiles.length} untracked file(s).`,
-    content: [
-      formatSection("Tracked Files", formatCappedListing(trackedFiles)),
-      formatSection("Untracked Files", formatCappedListing(untrackedFiles)),
+    content: escapeFormatControls([
+      formatSection("Tracked Files", formatCappedListing(trackedFiles, listCommand)),
+      formatSection("Untracked Files", formatCappedListing(untrackedFiles, `${listCommand} --others --exclude-standard`)),
       formatSection("Recent Commits", logOutput)
-    ].join("\n"),
+    ].join("\n")),
     changedFiles: trackedFiles
   };
 }
@@ -577,7 +551,7 @@ function buildAdversarialCollectionGuidance(options: GitOptions = {}) {
 
   const range = options.comparison?.commitRange;
   const command = range
-    ? `git ${READ_ONLY_GIT_GLOBAL_ARGS.join(" ")} diff --no-ext-diff --no-textconv ${range}`
+    ? `git ${READ_ONLY_GIT_GLOBAL_ARGS.join(" ")} diff --no-ext-diff --no-textconv ${range} --no-color`
     : null;
   return "The repository context below is a lightweight summary. Inspect the target diff yourself with read-only git commands before finalizing findings." +
     (command ? ` Use this fixed object comparison: ${command}. Put optional display flags after the range, and paths only after --. Do not substitute HEAD, branch names or extra revisions.` : "");
@@ -585,7 +559,6 @@ function buildAdversarialCollectionGuidance(options: GitOptions = {}) {
 
 export function collectReviewContext(cwd, target, options: GitOptions = {}) {
   const repoRoot = ensureGitRepository(cwd);
-  // ブランチ名は branch モードの要約だけが使う。他のモードでは取得せず null にする。
   const currentBranch = target.mode === "repo" || target.mode === "working-tree" ? null : getCurrentBranch(repoRoot);
   const maxInlineFiles = normalizeMaxInlineFiles(options.maxInlineFiles);
   const maxInlineDiffBytes = normalizeMaxInlineDiffBytes(options.maxInlineDiffBytes);
@@ -611,8 +584,6 @@ export function collectReviewContext(cwd, target, options: GitOptions = {}) {
   }
 
   if (target.mode === "working-tree") {
-    // 自動スコープの resolve 時に取った snapshot があれば取り直さない。明示 --scope working-tree や
-    // 手組みの target では snapshot が無いので、従来どおりここで取得する。
     const changes = takeResolvedWorkingTreeSnapshot(target, repoRoot) ?? collectUncommittedChanges(repoRoot, maxInlineDiffBytes);
     const snapshot = "context" in changes ? changes : buildWorkingTreeReviewSnapshot(changes, { maxInlineDiffBytes });
     if ("omittedFiles" in changes) omittedFiles = changes.omittedFiles;
@@ -627,9 +598,7 @@ export function collectReviewContext(cwd, target, options: GitOptions = {}) {
   } else {
     const comparison = buildBranchComparison(repoRoot, target.baseRef);
     assertCompleteBranchComparison(repoRoot, comparison);
-    const changedFiles = splitNulPaths(gitChecked(repoRoot, ["diff", "--name-only", "-z", comparison.commitRange]).stdout);
-    // ファイル数だけで軽量表示に決まる場合は、diff 本文（最大 256KiB）を取得しない。
-    // このとき diffBytes は未計測として null を返す（companion は diffBytes を使わない）。
+    const changedFiles = splitNulPaths(gitChecked(repoRoot, ["diff", "--name-only", "-M", "-z", comparison.commitRange], { maxBuffer: MAX_FILE_LISTING_BYTES }).stdout);
     const tooManyFiles = options.includeDiff == null && changedFiles.length > maxInlineFiles;
     const diffOutput = tooManyFiles
       ? { bytes: null, stdout: undefined }

@@ -31,10 +31,6 @@ function imageUpdates(file: string, text?: string) {
   ];
 }
 
-/**
- * ディレクトリのリンク。Windows は先例（runtime.test.mts、shell-allowlist.test.mts）どおり、
- * 権限が要らず同じ意味を保てる junction を使う。
- */
 function linkDirectory(target: string, link: string) {
   fs.symlinkSync(target, link, process.platform === "win32" ? "junction" : "dir");
 }
@@ -87,7 +83,6 @@ test("imagine rejects repository writes, a bad aspect, and an output path outsid
   }
 });
 
-// 失敗条件: 参照画像が Grok に伝わらない、または使えない指定で利用枠を使う。
 test("imagine passes reference images as absolute paths and rejects unusable ones before starting Grok", () => {
   const home = makeTempDir("grok-imagine-home-");
   const fake = installFakeGrok({ replies: [{ updates: imageUpdates(sessionImage(home)), text: "saved" }] });
@@ -116,7 +111,6 @@ test("imagine passes reference images as absolute paths and rejects unusable one
   }
 });
 
-// 失敗条件: 保存が必ず失敗する指定なのに Grok を起動して利用枠を使う。
 test("imagine does not start Grok when the output file already exists", () => {
   const fake = installFakeGrok({ replies: [{ text: "should not run" }] });
   const cwd = makeTempDir("grok-imagine-cwd-");
@@ -434,7 +428,6 @@ test("a dangling output symlink is not followed", (t) => {
   let linked = false;
   try {
     try {
-      // 切れたファイルリンクは junction で表せない。Windows の既定権限では作れないため、その場合だけ前提不足にする。
       fs.symlinkSync(path.join(outside, "planted.jpg"), dangling);
       linked = true;
     } catch (error) {
@@ -482,7 +475,6 @@ test("an output directory that is a symlink out of the workspace is refused", ()
   }
 });
 
-// 失敗条件: 2 枚目以降のコピー失敗で、保存済みの 1 枚目が報告されず終了コード 1・JSON なしになること。
 for (const mode of ["json", "text"]) {
   test(`imagine keeps the saved image and reports the failure when a later session image cannot be copied (${mode})`, () => {
     const home = makeTempDir("grok-imagine-home-");
@@ -524,8 +516,6 @@ for (const mode of ["json", "text"]) {
   });
 }
 
-// 失敗条件: 元の読込みや出力の書込みに失敗したとき、自分が作った不完全な出力ファイルが残る。
-// 実ファイルの読込み・書込み失敗は OS 依存で再現しにくいため、fs の該当呼出しだけを一時的に失敗させる。
 for (const failing of ["readFileSync", "writeSync"] as const) {
   test(`copySessionImages leaves no output file when ${failing} fails`, () => {
     const home = makeTempDir("grok-imagine-home-");
@@ -553,7 +543,6 @@ for (const failing of ["readFileSync", "writeSync"] as const) {
   });
 }
 
-// 失敗条件: writeSync が一部だけ書いて戻ると、欠けた画像が保存成功になる。
 test("copySessionImages writes every byte when writeSync writes only part of them", () => {
   const home = makeTempDir("grok-imagine-home-");
   const cwd = makeTempDir("grok-imagine-cwd-");
@@ -585,7 +574,6 @@ test("image model options reach the Grok process and are reported as requested",
   const cwd = makeTempDir("grok-imagine-cwd-");
   const cases: Array<{ name: string; args: string[]; extra: NodeJS.ProcessEnv; gen: string | null; edit: string | null }> = [
     { name: "flags", args: ["--image-model", "grok-imagine-image-x.1", "--image-edit-model", "edit_model-2"], extra: {}, gen: "grok-imagine-image-x.1", edit: "edit_model-2" },
-    // 優先順位の表は imagine-unit.test.mts の resolveImageModels。ここは CLI → Grok 環境変数 → 出力の配線だけを覆う。
     { name: "nothing set defaults both to the highest quality model", args: [], extra: {}, gen: "grok-imagine-image-2.0", edit: "grok-imagine-image-2.0" },
     { name: "auto leaves both to Grok", args: ["--image-model", "AUTO", "--image-edit-model", "auto"], extra: {}, gen: null, edit: null }
   ];
@@ -611,7 +599,6 @@ test("an invalid image model ID fails before Grok starts", () => {
   const cwd = makeTempDir("grok-imagine-cwd-");
   try {
     for (const [args, extra, label] of [
-      // 無効な ID の表は imagine-unit.test.mts の resolveImageModels。ここは起動前に失敗する配線だけを覆う。
       [["--image-model", "bad id"], {}, "--image-model"],
       [[], { GROK_PLUGIN_IMAGE_MODEL: "bad;id" }, "GROK_PLUGIN_IMAGE_MODEL"]
     ] as Array<[string[], NodeJS.ProcessEnv, string]>) {
@@ -641,7 +628,6 @@ test("imagine also reports an image that was cut off before its path was reporte
   }
 });
 
-// 失敗条件: 生成済みの画像があるのに「無い」と報告し、作り直しで利用枠を二重に使わせる。
 for (const [label, reported] of [["reported", true], ["unreported", false]] as const) {
   test(`imagine says where the ${label} image remains when the turn does not finish`, () => {
     const home = makeTempDir("grok-imagine-home-");

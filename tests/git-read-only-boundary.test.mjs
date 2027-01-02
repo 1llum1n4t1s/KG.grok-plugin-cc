@@ -6,14 +6,12 @@ import test from "node:test";
 import { collectReviewContext, getWorkingTreeState, resolveReviewTarget } from "../plugins/grok/scripts/lib/git.mjs";
 import { overridePlatform } from "./helpers.mjs";
 process.env.GROK_PLUGIN_LANGUAGE = "en";
-// 未コミットの変更は Windows の収集の経路を確かめる。ほかの OS の経路は worktree.test.mts が担う。
 test.after(overridePlatform("win32"));
-// 実 Git・攻撃用設定・fixture の作成と削除を使わず、spawn 境界だけを検証する。
-const commands = new Set(["rev-parse", "branch", "merge-base", "diff", "status", "ls-files", "ls-tree", "log", "symbolic-ref", "show-ref"]);
+const commands = new Set(["rev-parse", "branch", "merge-base", "diff", "status", "ls-files", "ls-tree", "log", "symbolic-ref", "show-ref", "check-attr", "config"]);
 function fakeGit(t, { submodule = false, diffText = "", changedFiles = "", rawOutput = null } = {}) {
     const calls = [];
     t.mock.method(childProcess, "spawnSync", (command, args, options) => {
-        assert.equal(command, "git");
+        assert.match(command, /(?:^|\\)git(?:\.exe|\.com)?$/i);
         assert.equal(options.shell, false);
         const index = args.findIndex((arg) => commands.has(arg));
         assert.notEqual(index, -1, `Unexpected Git query: ${args.join(" ")}`);
@@ -37,7 +35,7 @@ function fakeGit(t, { submodule = false, diffText = "", changedFiles = "", rawOu
         if (query[0] === "diff" && query.includes("--binary"))
             stdout = diffText;
         if (query[0] === "diff" && query.includes("--name-only"))
-            stdout = changedFiles;
+            stdout = changedFiles && `${changedFiles}\0`;
         return { status: 0, stdout, stderr: "" };
     });
     syncBuiltinESMExports();

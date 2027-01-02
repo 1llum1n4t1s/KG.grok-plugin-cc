@@ -1,4 +1,3 @@
-/** 空白を正規化し、コードポイント単位で省略する。 */
 export function shortenText(text: unknown, limit: number) {
   const normalized = String(text ?? "").trim().replace(/\s+/g, " ");
   if (!normalized) {

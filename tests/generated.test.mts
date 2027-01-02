@@ -23,7 +23,6 @@ describe("compareGeneratedFiles", () => {
   });
   after(() => removeTempFixture(temp, { recursive: true, force: true }));
 
-  // 配布ファイルの有無と中身は、同じ階層の fixture を共有するため、下の順で変える。シャッフルでも独立に動くよう、各テストが配布ファイルを自分で用意する。
   it("a distribution file that is missing", () => {
     fs.rmSync(distributed, { force: true });
     assert.deepEqual(compareGeneratedFiles(repository, output, [compiled]), ["entry.mjs"]);

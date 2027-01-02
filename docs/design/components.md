@@ -13,7 +13,8 @@
 | `plugins/grok/scripts/lib/state.mjs`、`file-lock.mjs`、`jobs.mjs`、`process-identity.mjs` | ジョブの記録と排他、背景の起動・停止・再開対象の選択、pid の使い回しの見分け |
 | `plugins/grok/scripts/lib/job-commands.mjs`、`job-render.mjs` | status・result・cancel の処理と表示 |
 | `plugins/grok/scripts/lib/claude-transcript.mjs` | Claude Code の会話記録の場所の検証と、文章の取り出し |
-| `plugins/grok/scripts/lib/worktree.mjs` | macOS/Linux の未コミットの変更の収集 |
+| `plugins/grok/scripts/lib/worktree.mjs` | macOS/Linux の未コミットの変更の収集。改行の変換の判定は Windows の収集も使う |
+| `plugins/grok/scripts/lib/git-env.mjs` | git を起動するときの実行ファイルの解決と、引き継がない環境変数 |
 | `plugins/grok/scripts/session-lifecycle-hook.mjs`、`stop-review-gate-hook.mjs` | Claude Code の hook。`hooks/hooks.json` が登録する。Codex の manifest は空の `hooks/codex-hooks.json` を指す |
 | `plugins/grok/scripts/grok-mcp.mjs` と `lib/mcp-server.mjs` | プラグインを読み込めない MCP クライアント向けの stdio サーバー。ツールの引数を検証し、companion を子プロセスとして実行する。依存パッケージは使わない |
 | `plugins/grok/scripts/lib/companion-logic.mjs` | 引数の解釈・モデル別名・診断・レビュープロンプトの組み立て。I/O なし |
@@ -22,7 +23,7 @@
 | `plugins/grok/scripts/lib/language.mjs` | `--language` の BCP 47 言語タグの検証と正規化。Grok 起動前に拒否できるよう、単体テストの対象として companion から分けている |
 | `plugins/grok/scripts/lib/i18n.mjs` と `plugins/grok/scripts/locales/<タグ>.json` | companion が利用者へ直接見せる固定文言（setup の結果・レビューの見出しと対象・診断・ヘルプ、利用者が見るエラー（Git の安全のための未完了理由、レビュー結果の検証、ACP・Windows agent の起動と通信の失敗、ターン終了の未確認、権限拒否の理由。拒否理由は Grok へ返らず利用者表示と `permissionDenials` だけに使う）、`--json` の `parseError` など人が読む欄）の 9 言語辞書と表示言語の判定。コードは `t(キー)` で参照し、辞書に無いキーは英語、英語にも無ければキーそのものを返す。`--language`（Grok の応答言語）とは独立。訳す境界は「利用者へ表示される固定の文言は訳す。OS・Git・Grok から受け取った詳細（例外 message、stderr の転記、`JSON.parse` の message）は `{detail}` などのプレースホルダーでそのまま埋め込む。AI へ送るプロンプト・skills・スキーマ（レビューの `TARGET_LABEL` を含む英語の対象ラベル）と、利用者へ届かない内部の状態確認用の文言は訳さない」。機械可読な判別は `classification`・`rpcCode`・`status`・`code` で行い、人が読む欄は表示言語で変わる |
 | `plugins/grok/native/` | Windows の `supervisor`、`identity`、`git-snapshot` を実装する Rust helper とテスト用 shim |
-| `plugins/grok/bin/win32-{x64,arm64}/grok-windows-helper.exe` | Rust 1.100.1（gnullvm）と llvm-mingw 20261215 で生成し Git 管理する Windows 配布バイナリ。ビルド用 `native/target/` は配布しない |
+| `plugins/grok/bin/win32-{x64,arm64}/grok-windows-helper.exe` | Rust 1.101.0（gnullvm）と llvm-mingw 20261215 で生成し Git 管理する Windows 配布バイナリ。ビルド用 `native/target/` は配布しない |
 | `plugins/grok/prompts/`、`plugins/grok/schemas/` | レビュープロンプトと構造化結果の契約 |
 | `tests/` | fake Grok によるランタイムとホスト入口の検証 |
 

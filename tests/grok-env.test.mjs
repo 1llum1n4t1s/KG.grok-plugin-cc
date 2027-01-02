@@ -106,9 +106,6 @@ test("injected Grok environment is used for preflight, authentication and model 
         }
     }
 });
-// 失敗条件: Windows で素の `grok` を cmd.exe へ渡し、レビュー対象リポジトリ（cwd）内の
-// 同名ファイルを PATH 上の本物より先に実行すること。cmd.exe の cwd 優先探索が有効な
-// 環境（NoDefaultCurrentDirectoryInExePath を渡さない）で、目印を書くだけの無害な grok.cmd を置いて確認する。
 test("Windows resolves a bare grok name from PATH only, never from the reviewed repository", { skip: process.platform !== "win32" }, (t) => {
     const repo = makeTempDir("grok-env-cwd-shadow-");
     const home = makeTempDir("grok-env-home-");
@@ -118,15 +115,58 @@ test("Windows resolves a bare grok name from PATH only, never from the reviewed 
     fs.writeFileSync(path.join(repo, "grok.cmd"), `@echo off\r\necho shadow> "${marker}"\r\necho grok 0.0.0\r\n`, "utf8");
     const systemRoot = process.env.SystemRoot ?? "C:\\Windows";
     const base = { SystemRoot: systemRoot, ComSpec: process.env.ComSpec, PATHEXT: ".COM;.EXE;.BAT;.CMD", USERPROFILE: home, GROK_BIN: "grok" };
-    // PATH に grok が無ければ、cwd の偽物を起動せずに未導入として返す。
     const missing = getGrokAvailability(repo, { ...base, PATH: path.join(systemRoot, "System32") });
     assert.equal(missing.available, false);
     assert.equal(missing.reason, "not-installed");
     assert.equal(fs.existsSync(marker), false, "the repository grok.cmd must not run");
-    // PATH 上にあれば絶対パスへ固定する。環境変数名の大文字小文字（Path）も区別しない。
     const real = path.join(pathDir, "grok.cmd");
     fs.writeFileSync(real, "@echo off\r\necho grok 9.9.9\r\n", "utf8");
     const resolved = resolveGrokBin({ ...base, Path: `${path.join(systemRoot, "System32")};${pathDir}` });
     assert.equal(resolved.toLowerCase(), real.toLowerCase());
     assert.equal(fs.existsSync(marker), false, "the repository grok.cmd must not run");
+});
+test("a missing working directory is reported as such, not as a missing Grok", () => {
+    const fake = installFakeGrok({});
+    try {
+        const result = getGrokAvailability(path.join(fake.binDir, "missing"), fake.env);
+        assert.equal(result.available, false);
+        assert.equal(result.reason, "bad-cwd");
+    }
+    finally {
+        removeTempFixture(fake.binDir, { recursive: true, force: true });
+    }
+});
+test("a usable Grok is checked with a single launch when the version is not needed", () => {
+    const directory = makeTempDir("grok-probe-");
+    try {
+        const log = path.join(directory, "log");
+        const windows = process.platform === "win32";
+        const bin = path.join(directory, windows ? "grok.cmd" : "grok");
+        fs.writeFileSync(bin, windows ? '@echo %*>>"%~dp0log"\r\n' : '#!/bin/sh\necho "$@" >> "$(dirname "$0")/log"\n', { mode: 0o755 });
+        assert.equal(getGrokAvailability(directory, { ...process.env, GROK_BIN: bin }, { version: false }).available, true);
+        assert.deepEqual(fs.readFileSync(log, "utf8").trim().split(/\r?\n/), ["agent stdio --help"]);
+    }
+    finally {
+        removeTempFixture(directory, { recursive: true, force: true });
+    }
+});
+test("Grok is started without the variables that point git at another repository", async () => {
+    const fake = installFakeGrok({ replies: [{ text: "ok" }] });
+    const cwd = makeTempDir("grok-env-repository-");
+    try {
+        const log = path.join(cwd, "log");
+        const windows = process.platform === "win32";
+        const bin = path.join(cwd, windows ? "grok.cmd" : "grok");
+        fs.writeFileSync(bin, windows
+            ? `@echo %1 [%GIT_DIR%]>>"%~dp0log"\r\n@call "${fake.env.GROK_BIN}" %*\r\n`
+            : `#!/bin/sh\necho "$1 [$GIT_DIR]" >> "$(dirname "$0")/log"\nexec "${fake.env.GROK_BIN}" "$@"\n`, { mode: 0o755 });
+        const env = { ...fake.env, GROK_BIN: bin, GIT_DIR: "elsewhere" };
+        assert.equal((await runGrokTurn(cwd, { env, prompt: "go", readOnly: true })).error ?? null, null);
+        const lines = fs.readFileSync(log, "utf8").trim().split(/\r?\n/);
+        assert.ok(lines.length >= 2 && lines.every((line) => line.trim().endsWith("[]")), lines.join("\n"));
+    }
+    finally {
+        removeTempFixture(cwd, { recursive: true, force: true });
+        removeTempFixture(fake.binDir, { recursive: true, force: true });
+    }
 });

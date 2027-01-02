@@ -7,9 +7,6 @@ import { after, before, describe, it } from "node:test";
 import { READ_ONLY_COMMANDS, classifyShellCommand } from "../plugins/grok/scripts/lib/shell-allowlist.mjs";
 import { removeTempFixture } from "./helpers.mjs";
 
-// 判定は文字列（と Test-Path の実在パス）だけで決まる純粋関数。攻撃風の入力は分類関数へ渡すだけで、Git やシェルへは実行しない。
-// 拒否の理由（英語の辞書）まで比べ、どの検査で止まったかを固定する。
-
 const ALLOWED = { allowed: true, reason: null };
 const denied = (reason) => ({ allowed: false, reason });
 
@@ -32,7 +29,8 @@ const REASON = {
   gitNoTextconv: "git diff/log/show/whatchanged require --no-ext-diff and --no-textconv as the first two subcommand arguments",
   gitOption: "git uses an unsupported option, abbreviation or short-option combination",
   sedScript: "sed script is not a line-range print",
-  rgExternal: "rg uses an external command"
+  rgExternal: "rg uses an external command",
+  jq: "jq is limited to jq [-r -c -e -S -M -s] <path filter such as .a.b[0]> [files]; use read_file for any other JSON work"
 };
 const notAllowlisted = (head) => denied(`${head} is not on the read-only allowlist`);
 const notReadOnly = (sub) => denied(`git ${sub} is not read-only`);
@@ -45,12 +43,10 @@ const OID_A = "a".repeat(40);
 const OID_B = "b".repeat(40);
 const RANGE = `${OID_A}..${OID_B}`;
 
-/** テスト名に出すため、見えない文字を \uXXXX にして JSON 文字列で表す。 */
 function nameOf(text) {
   return JSON.stringify(text).replace(/[\u007f-\u009f\u200b-\u200f\u2028-\u202f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
-/** 1 つのコマンドを 1 テストにする。名前はコマンドそのもの。 */
 function classifyEach(cases) {
   for (const [command, expected] of cases) {
     it(nameOf(command), () => {
@@ -60,13 +56,10 @@ function classifyEach(cases) {
 }
 
 const git = (args) => `${SAFE_GIT} ${args}`;
-/** diff / log / show / whatchanged に、先頭 2 引数の guard（diff は --cached も）を付ける。 */
 const guarded = (sub, rest) => git(`${sub} ${GUARDS}${sub === "diff" ? " --cached" : ""} ${rest}`.trimEnd());
 
-// Test-Path の判定は実在パスの実体を見る。リポジトリ・外側・別名（junction）をファイル単位で 1 回だけ作る。
 const testPath = (target) => `Test-Path -LiteralPath "${target}"`;
 
-// 実体は before で作り after で消す（フィルター実行・読込みだけの実行で一時フォルダーを残さない）。
 let base, REAL, REPO, OUTSIDE, ALIAS, LINK_OUT, CWD;
 
 describe("shell-allowlist", () => {
@@ -91,7 +84,6 @@ describe("shell-allowlist", () => {
   after(() => {
     if (previousLanguage === undefined) delete process.env.GROK_PLUGIN_LANGUAGE;
     else process.env.GROK_PLUGIN_LANGUAGE = previousLanguage;
-    // 片付けはリンクを辿らないよう、先にリンク自体だけを外す（実体側は後で消える）。
     for (const link of [LINK_OUT, ALIAS]) {
       if (!link || !fs.lstatSync(link, { throwIfNoEntry: false })) continue;
       if (process.platform === "win32") fs.rmdirSync(link);
@@ -108,7 +100,7 @@ describe("shell-allowlist", () => {
       ]);
     });
 
-    for (const command of [...READ_ONLY_COMMANDS].filter((name) => name !== "sed")) {
+    for (const command of [...READ_ONLY_COMMANDS].filter((name) => name !== "sed" && name !== "jq")) {
       it(`${command} with a plain argument is allowed`, () => {
         assert.deepStrictEqual(classifyShellCommand(`${command} auth.js`), ALLOWED);
       });
@@ -320,11 +312,82 @@ describe("shell-allowlist", () => {
         ["cat /dev/null", ALLOWED],
         ["cat /dev/nullx", denied(REASON.pathEscape)],
         ["cat a..b", ALLOWED],
-        ["cat ~user", ALLOWED],
+        ["cat ~user", denied(REASON.pathEscape)],
+        ["cat ~user/x", denied(REASON.pathEscape)],
+        ["cat ~+", denied(REASON.pathEscape)],
+        ["cat ~-", denied(REASON.pathEscape)],
+        ["cat a,~", denied(REASON.pathEscape)],
+        ["cat a,~/x", denied(REASON.pathEscape)],
+        ["cat '~user'", ALLOWED],
+        ["cat a~b", ALLOWED],
         ["cat foo~", ALLOWED],
         ["cat ..foo", ALLOWED],
         ["cat src/app.js", ALLOWED],
         ["cat a/b/c.txt", ALLOWED]
+      ]);
+    });
+
+    describe("jq accepts only the fixed grammar", () => {
+      classifyEach([
+        ["jq . package.json", ALLOWED],
+        ["jq -r .name package.json", ALLOWED],
+        ["jq .env package.json", ALLOWED],
+        ["jq . .env", ALLOWED],
+        ["jq . env", ALLOWED],
+        ["jq . config/env.json", ALLOWED],
+        ["jq -r .name env.json", ALLOWED],
+        ["jq '.[0]' a.json", ALLOWED],
+        ["jq -r '.a.b[0].c' \"my dir/a.json\"", ALLOWED],
+        ["jq \".a[]\" a.json b.json", ALLOWED],
+        ["jq .environment x.json", ALLOWED],
+        ["jq '.a.env' x.json", ALLOWED],
+        ["jq .include x.json", ALLOWED],
+        ["jq -c . envs.json", ALLOWED],
+        ["jq -rcSMes --slurp --raw-output --compact-output --exit-status --sort-keys --monochrome-output .", ALLOWED],
+        ["cat a.json | jq .name", ALLOWED],
+        ["jq . env.PATH.x env", ALLOWED]
+      ]);
+      classifyEach([["jq '.scripts | keys' package.json", denied(REASON.shellQuoting)]]);
+      for (const command of [
+        "jq -n \"e'n'v.PATH\"", "jq --arg a \"'\" . \"'\" env.PATH", "jq \"'-f'\" a.jq", "jq .a-env x", "jq '.[env]' x", "jq ..env x", "jq '..env' x",
+        "jq -n .", "jq --arg a b . x", "jq -f a.jq", "jq .[0] a.json", "jq . -r", "jq . -f", "jq . \"-f\"", "jq . 'a' 'b\"c'", "jq.exe . x", "JQ . x",
+        "jq env package.json", "jq -n env", "jq 'env.PATH' x", "jq -n 'env'", "jq '. | env' x", "jq \"env\" x", "jq -n e\\nv", "jq -f filter.jq x", "jq -nf filter.jq",
+        "jq --from-file filter.jq x", "jq --from-file=filter.jq x", "jq -L. -n 1", "jq -L~ -n 1", "jq --library-path . -n 1", "jq --run-tests cases.txt",
+        "jq -n '$ ENV'", "jq -n '$  __prog_args'", "jq -n \"\\$ ENV\"", "jq env.json", "jq '\"\\(env)\"' x", "jq '[env]' x", "jq '.[\"env\"]' a.json",
+        "jq --arg a\\ b c env x", "jq --arg n a,b env x.json", "jq --unknown v env x", "jq '' env.json", "jq . 'a | env'",
+        "jq -n $\\ENV", "jq -n $\\__prog_args", "jq -n $\\ENV.PATH", "jq -n '$\"\"ENV'", "jq -n '$\"ENV'", "jq -r '$\"\"ENV' env.json", "jq '.a$' x.json",
+        "jq -n e?v", "jq -n [e]nv", "jq -n e*", "jq -n *", "jq . *.json",
+        "jq --slurpfile - '\\\" \\\"' '' env 'env'", "jq . a\\b.json", "jq -n '\\\"a\\\"'",
+        "jq -n get_search_list", "jq -n get_prog_origin", "jq -n get_jq_origin", "jq -n input_filename", "jq -n modulemeta", "jq -n 'include \"a\"; 1'", "jq -n 'import \"a\" as b; 1'",
+        "jq -n '1.and env'", "jq -n '..env'", "jq -r '.dependencies[\"x\"]' package.json", "jq --arg a b .name env.json"
+      ]) {
+        it(nameOf(command), () => assert.equal(classifyShellCommand(command).allowed, false));
+      }
+    });
+
+    describe("globs cannot become options and zsh expansions are rejected", () => {
+      classifyEach([
+        ["find . -delet[e]", denied(REASON.shellSyntax)],
+        ["find . -delet?", denied(REASON.shellSyntax)],
+        ["find . [-]delete", denied(REASON.shellSyntax)],
+        ["rg foo *", denied(REASON.shellSyntax)],
+        ["sed -n 1p *", denied(REASON.shellSyntax)],
+        ["ls -l*", denied(REASON.shellSyntax)],
+        ["rg --glob '*.ts' x", ALLOWED],
+        ["rg -g '*.ts' x", ALLOWED],
+        ["rg --glob=*.ts x", ALLOWED],
+        ["grep -r --include=*.ts x .", ALLOWED],
+        ["ls *.md", ALLOWED],
+        ["cat src/*.ts", ALLOWED],
+        ["echo $=HOME", denied(REASON.shellQuoting)],
+        ["echo $=ENV", denied(REASON.shellQuoting)],
+        ["echo $~x", denied(REASON.shellQuoting)],
+        ["cat \"$=HOME\"", denied(REASON.shellQuoting)],
+        ["echo $[HOME]", denied(REASON.shellQuoting)],
+        ["cat =env", denied(REASON.pathEscape)],
+        ["rg 'a$' src", ALLOWED],
+        ["rg \"a$\" src", ALLOWED],
+        ["rg a$ src", ALLOWED]
       ]);
     });
 
@@ -358,7 +421,6 @@ describe("shell-allowlist", () => {
     });
 
     describe("sed last-line address (known limitation)", () => {
-      // sed の検査は `$` を行番号として受け付けるが、手前のシェル構文検査が `$` を先に拒否するため、末尾行の指定は通らない。
       it("sed -n '$p' is allowed", { skip: "既知の挙動差: UNSAFE_SHELL_SYNTAX_PATTERN が引用内の $ も拒否する（挙動は変えない）" }, () => {
         assert.deepStrictEqual(classifyShellCommand("sed -n '$p' auth.js"), ALLOWED);
       });
@@ -397,7 +459,6 @@ describe("shell-allowlist", () => {
       ]);
     });
 
-    // 失敗条件: 分類器と shell の語の解釈差で、書込み・外部実行のオプション検査をすり抜ける。
     describe("words the shell would rewrite cannot hide options", () => {
       classifyEach([
         ["find . \\-delete", denied(REASON.shellQuoting)],
@@ -423,7 +484,7 @@ describe("shell-allowlist", () => {
         ["find . ,-delete", denied(REASON.shellQuoting)],
         ["rg 'foo --pre=./x y' , a.txt", denied(REASON.shellQuoting)],
         ["find . -fprint.out", misuse("find")],
-        ["find . -fprint[out]", misuse("find")],
+        ["find . -fprint[out]", denied(REASON.shellSyntax)],
         [`find . "-de'lete'"`, misuse("find")],
         [`sed -n 1p "'-i'" a`, denied(REASON.sedScript)],
         [guarded("log", "-L -- --output=x"), denied(REASON.gitOption)],
@@ -464,7 +525,7 @@ describe("shell-allowlist", () => {
         ["find . -name a.ts -not -path './node_modules/*'", ALLOWED],
         ["cat a,b", ALLOWED],
         [`rg 'say "hi"' src`, ALLOWED],
-        [`jq '.a == "b"' x.json`, ALLOWED],
+        [`rg '.a == "b"' x.json`, ALLOWED],
         [`rg 'class="' src`, ALLOWED],
         [`rg '"name": "a-b"' src`, ALLOWED],
         ["rg 'a$' src", ALLOWED],
@@ -481,7 +542,6 @@ describe("shell-allowlist", () => {
       classifyEach([
         ["cat .\\./x", denied(REASON.pathEscape)],
         ["cat ~root/.x", denied(REASON.pathEscape)],
-        // バックスラッシュ入りの引数名は、先に語の解釈差として止まる。
         ["cat -Path:..\\x", denied(REASON.shellQuoting)],
         ["cat -Path:C:\\x", denied(REASON.shellQuoting)],
         ["cat -Path:../x", denied(REASON.pathEscape)],
@@ -497,8 +557,7 @@ describe("shell-allowlist", () => {
         ["cat Microsoft.PowerShell.Core\\Environment::PATH", denied(REASON.pathEscape)],
         ['rg "\\.\\./" src', ALLOWED],
         ["rg std::string src", ALLOWED],
-        ["rg HEAD:path src", ALLOWED],
-        ["cat ~user", ALLOWED]
+        ["rg HEAD:path src", ALLOWED]
       ]);
     });
 
@@ -650,7 +709,6 @@ describe("shell-allowlist", () => {
     describe("git diff/log/show/whatchanged need both guards first", () => {
       for (const sub of ["diff", "log", "show", "whatchanged"]) {
         const tail = sub === "diff" ? " --cached" : "";
-        // diff だけは比較対象の検査が先に走るため、guard の欠落・位置違いも同じ理由で止まる。
         const guardFail = denied(sub === "diff" ? REASON.gitDiffRange : REASON.gitNoTextconv);
         describe(sub, () => {
           classifyEach([
@@ -692,27 +750,22 @@ describe("shell-allowlist", () => {
     });
 
     describe("git options by subcommand", () => {
-      // [サブコマンド, 位置引数の前に置くオプション, 期待]。guard が要る sub には guarded() を、grep には --cached を先頭に付ける。
       const commandOf = (sub, option) => {
         if (["diff", "log", "show", "whatchanged"].includes(sub)) return guarded(sub, option);
         if (sub === "grep") return git(`grep --cached ${option} needle`);
         return git(`${sub} ${option}`);
       };
       const cases = [
-        // 単独の短名・数値形式
         ["log", "-5", true], ["log", "-n", true], ["log", "-p", true], ["log", "-S", true], ["log", "-H", true],
         ["diff", "-U3", true], ["diff", "-U", true], ["diff", "-M", true], ["diff", "-M50", true], ["diff", "-C", true],
         ["diff", "-n5", true], ["diff", "-w", true],
-        // 短名の組合せ・許可外の短名・数値後置は拒否
         ["diff", "-nr", false], ["diff", "-p5", false], ["diff", "-o", false], ["diff", "-O", false],
         ["diff", "-Ohelper", false], ["diff", "-c", false], ["diff", "-U3x", false], ["diff", "-n5x", false],
         ["grep", "-nO", false], ["grep", "-iO", false], ["grep", "-Ohelper", false],
-        // diff の長名
         ["diff", "--stat", true], ["diff", "--name-only", true], ["diff", "--no-color", true], ["diff", "--text", true],
         ["diff", "--ext-diff", false], ["diff", "--textconv", false], ["diff", "--output=x", false],
         ["diff", "--ext-dif", false], ["diff", "--textcon", false], ["diff", "--out=CANARY", false], ["diff", "--sta", false],
         ["diff", "--oneline", false], ["diff", "--follow", false],
-        // 値の形を持つ長名
         ["diff", "--unified=3", true], ["diff", "--unified=", false], ["diff", "--unified=x", false],
         ["ls-tree", "--unified=3", false],
         ["diff", "--abbrev=8", true], ["log", "--abbrev=8", true], ["show", "--abbrev=8", true], ["whatchanged", "--abbrev=8", true],
@@ -721,7 +774,6 @@ describe("shell-allowlist", () => {
         ["shortlog", "--submodule=short", false],
         ["diff", "--color=never", true], ["diff", "--color=auto", true], ["grep", "--color=never", true], ["grep", "--color=auto", true],
         ["diff", "--color=always", false], ["grep", "--color=always", false], ["cat-file", "--color=auto", false], ["shortlog", "--color=never", false],
-        // log 系の長名
         ["log", "--oneline", true], ["log", "--decorate", true], ["log", "--no-decorate", true], ["log", "--graph", true],
         ["log", "--follow", true], ["show", "--oneline", true], ["whatchanged", "--oneline", true], ["log", "--stat", true],
         ["log", "--show-signature", false], ["log", "--no-no-textconv", false], ["log", "--output=history.txt", false],
@@ -736,7 +788,6 @@ describe("shell-allowlist", () => {
         ["log", "--diff-merges=off", true], ["show", "--diff-merges=none", true], ["whatchanged", "--diff-merges=first-parent", true],
         ["log", "--diff-merges=separate", true], ["log", "--diff-merges=combined", true], ["log", "--diff-merges=dense-combined", true],
         ["log", "--diff-merges=remerge", false], ["diff", "--diff-merges=off", false], ["shortlog", "--diff-merges=off", false],
-        // 他のサブコマンドの長名
         ["shortlog", "--numbered", true], ["shortlog", "--summary", true], ["shortlog", "--all", true], ["shortlog", "--text", false],
         ["ls-files", "--stage", true], ["ls-files", "--others", true], ["ls-files", "--text", false],
         ["ls-tree", "--name-only", true], ["ls-tree", "--full-tree", true], ["ls-tree", "--text", false],

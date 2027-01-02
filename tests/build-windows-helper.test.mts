@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url";
 
 import { run } from "./helpers.mjs";
 
-// 実際のビルド（llvm-mingw・cargo・SHA-256 の再現）は環境依存のためここでは試さない。入口の引数検査だけを子プロセスで確かめる。
 const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "scripts", "build-windows-helper.mjs");
 const USAGE = "Usage: build-windows-helper.mjs [--check]\n";
 

@@ -118,7 +118,6 @@ for (const mode of ["parent", "supervisor"] as const) {
       originalFailure = new Error(`Owned process verification failed; fixture: ${directory}; parent stderr: ${diagnostic}`, { cause: error });
       throw originalFailure;
     } finally {
-      // PID を使った終了操作はしない。fixture 自身の marker / 12秒期限で復旧する。
       try {
         fs.writeFileSync(path.join(directory, "stop"), "stop");
         if (parent.exitCode === null && parent.signalCode === null) parent.kill("SIGKILL");

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { normalizeLanguageTag } from "../plugins/grok/scripts/lib/language.mjs";
-// エラーメッセージの照合が実行環境の言語に左右されないよう、表示言語を英語に固定する。
 process.env.GROK_PLUGIN_LANGUAGE = "en";
 function invalid(language) {
     return new Error(`Invalid BCP 47 language tag "${language}".`);

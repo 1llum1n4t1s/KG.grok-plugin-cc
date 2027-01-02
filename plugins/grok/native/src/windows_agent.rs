@@ -1,4 +1,3 @@
-//! Windows の専用 Job supervisor。診断には bootstrap の値を含めない。
 use serde_json::{json, Value};
 use std::{
     ffi::c_void,
@@ -18,7 +17,6 @@ fn error(stage: &str) -> String {
 }
 fn checked(ok: i32, stage: &'static str) -> Result<()> {
     if ok == 0 {
-        // エラー文字列の構築や別 API より先に、呼出し元の失敗コードを回収する。
         let code = unsafe { GetLastError() };
         Err(format!(
             "Windows owned Grok agent supervisor failed at {stage} (Win32 {code})."
@@ -76,7 +74,6 @@ fn pin(pid: u32) -> Result<Handle> {
     }
     Ok(handle)
 }
-/// GetProcessTimes の正確な creation FILETIME の十進数。接頭辞は呼出し側が付ける。
 pub fn identity(pid: u32) -> Result<String> {
     let parent = pin(pid)?;
     let value = creation(parent.0)?;
@@ -138,7 +135,6 @@ impl Config {
     }
 }
 
-// ReadFile に要求した長さより先は決して読まない。残りの ACP stdin はそのまま継承する。
 fn read_exact(handle: HANDLE, bytes: &mut [u8]) -> Result<()> {
     let mut offset = 0;
     while offset < bytes.len() {
@@ -322,7 +318,6 @@ impl Api for Native {
                 )?;
                 duplicates.push(Handle::new(copy, "stdio-duplicate")?);
             }
-            // usize 配列で attribute list のアラインメントも確保する。
             let mut bytes = 0;
             InitializeProcThreadAttributeList(null_mut(), 2, 0, &mut bytes);
             if bytes == 0 {
@@ -472,7 +467,6 @@ fn connect(config: &Config) -> Result<Handle> {
         if ![ERROR_PIPE_BUSY, ERROR_FILE_NOT_FOUND].contains(&code) || Instant::now() >= deadline {
             return Err(error("control-connect"));
         }
-        // WaitNamedPipe は pipe 未作成時に直ちに返るため、再試行の間隔を制限する。
         unsafe {
             WaitNamedPipeW(config.pipe.as_ptr(), 100);
         }
@@ -504,7 +498,6 @@ fn send(pipe: HANDLE, value: Value) -> Result<()> {
     }
     Ok(())
 }
-// 親の最初の行・EOF・異常はすべて停止要求。未完の行では待機する。
 fn control_closed(pipe: HANDLE) -> bool {
     unsafe {
         let mut available = 0;
@@ -732,7 +725,6 @@ mod tests {
         assert_eq!(failure, format!(
             "Windows owned Grok agent supervisor failed at parent-identity (Win32 {ERROR_INVALID_HANDLE})."
         ));
-        // 直前の OS エラーを、入力検証の失敗へ誤って付加しない。
         assert_eq!(
             wide("secret\0").unwrap_err(),
             "Windows owned Grok agent supervisor failed at bootstrap-fields."

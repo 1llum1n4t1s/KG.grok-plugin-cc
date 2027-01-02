@@ -2,7 +2,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { resolveClaudeTranscript } from "./lib/claude-transcript.mjs";
-import { parseCompanionArgs, parseJobArgs, reviewKind, setupOutput } from "./lib/companion-logic.mjs";
+import { COMMAND_OPTIONS, parseCompanionArgs, parseJobArgs, reviewKind, setupOutput } from "./lib/companion-logic.mjs";
+import { filterRefusal } from "./lib/filter-traces.mjs";
 import { readStdinIfPiped } from "./lib/fs.mjs";
 import { resolveReviewTarget } from "./lib/git.mjs";
 import { EFFORT_NOT_APPLIED, getGrokAuthStatus, requireGrokAvailability } from "./lib/grok.mjs";
@@ -13,31 +14,25 @@ import { listCurrentJobs, runBackgroundJob, runForegroundJob, selectResumableTas
 import { executeImagine, executeVideo } from "./lib/media-runs.mjs";
 import { interpolateTemplate, loadPromptTemplate } from "./lib/prompts.mjs";
 import { executeReview, executeTask, pluginRoot } from "./lib/runs.mjs";
-import { isReviewGateEnabled, openStore, setReviewGate } from "./lib/state.mjs";
+import { openStore, readReviewGate, setReviewGate } from "./lib/state.mjs";
 import { executeTransfer } from "./lib/transfer.mjs";
 import { assertVideoAspect, assertVideoFrame, parseVideoDuration, parseVideoResolution, VIDEO_MEDIA, videoBilling } from "./lib/video.mjs";
 import { resolveWorkspaceRoot } from "./lib/workspace.mjs";
 const REVIEW_COMMANDS = ["review", "adversarial-review", "audit"];
-// 再開先として受け取る値。task のジョブ ID か Grok のセッション ID の形だけを値とみなし、依頼文の先頭の語と取り違えない。
 const RESUME_TARGET = /^(?:task-[a-z0-9]+(?:-[a-z0-9]*)?|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
-// 依頼文を付けずに再開したときの指示。
 const CONTINUE_PROMPT = "Continue from the current state of this session. Pick the next highest-value step and follow through until the task is resolved.";
-// 人が読むヘルプは表示言語の辞書から引く（オプション名・識別子は全言語で同じ）。
 const usage = () => t("cli.usage");
 const parse = parseCompanionArgs;
-// レビュー系 / task / imagine / video 共通の入力検査。呼ぶ順序（無効フラグ → cwd → effort → プロンプト）は挙動なので保つ。
 function assertEffort(options) {
     if (options.effort && !["low", "medium", "high"].includes(options.effort))
         throw new Error(t("cli.unsupported_effort"));
 }
-// --prompt-file（cwd 基準）→ 位置引数 → パイプ標準入力の順で選び、空なら失敗にする。
 async function readRunPrompt(options, positionals, cwd) {
-    const text = options["prompt-file"] ? fs.readFileSync(path.resolve(cwd, options["prompt-file"]), "utf8") : positionals.length ? positionals.join(" ") : await readStdinIfPiped();
+    const text = options["prompt-file"] ? fs.readFileSync(path.resolve(cwd, options["prompt-file"]), "utf8") : positionals.some(Boolean) ? positionals.join(" ") : await readStdinIfPiped();
     if (!text.trim())
         throw new Error(t("cli.prompt_required"));
     return text;
 }
-// imagine / video 共通の、API 課金が許可されていないときの結果。
 function refuseBilling(json, billing, listKey) {
     const refusal = { status: "failed", billing, [listKey]: [], error: { message: billing.notice, rpcCode: null, data: null, classification: "api-billing-required", guidance: billing.notice } };
     if (json)
@@ -47,7 +42,6 @@ function refuseBilling(json, billing, listKey) {
     process.exitCode = 1;
 }
 function unsupported(flag, command) { throw new Error(t("cli.unsupported_option", { option: `--${flag}`, command })); }
-// 本文を標準出力へ、診断を標準エラーへ出す。--json では診断も本文に含まれるので、標準エラーには出さない。
 function printExecution(execution, json) {
     console.log(json ? JSON.stringify(execution.payload, null, 2) : execution.rendered);
     if (!json)
@@ -62,21 +56,17 @@ function printOutput({ payload, rendered, notes = [] }, json) {
         for (const note of notes)
             console.error(note);
 }
-// 明示した --effort が適用できなかったときの理由だけを、非 JSON 時に stderr へ 1 行出す。
-// 他の進捗は出さない。セッション開始時に出るため、本文やほかの診断より前になる。
 function effortNoticeReporter(json) {
     if (json)
         return undefined;
     return (update) => { if (typeof update === "object" && update?.kind === EFFORT_NOT_APPLIED)
         console.error(update.message); };
 }
-// 前景は実行して結果を出し、背景は切り離した companion へ渡してジョブ ID を出す。
 async function runJob(meta, request, { background = false, json = false, wait = false }) {
     if (background && wait)
         throw new Error(t("cli.background_or_wait"));
     if (!background)
         return printExecution(await runForegroundJob(meta, (onProgress) => execute(request, onProgress), effortNoticeReporter(json)), json);
-    // 起動した後では利用者へ伝わらない失敗を、先に見つける。
     requireGrokAvailability(meta.cwd);
     const { job } = await startBackgroundJob(meta, request);
     printOutput({ payload: { jobId: job.id, status: job.status, title: job.title, summary: job.summary }, rendered: t("job.started", { title: job.title, id: job.id }) }, json);
@@ -84,7 +74,6 @@ async function runJob(meta, request, { background = false, json = false, wait = 
 function execute(request, onProgress) {
     return request.type === "review" ? executeReview(request.review, onProgress) : executeTask(request.task, onProgress);
 }
-// 続きを頼むセッションを決める。--resume は id を省けば、このセッションで最後に実行した task。
 function resolveResume(options, cwd) {
     const requested = options.resume ?? options["resume-last"];
     if (!requested)
@@ -100,7 +89,7 @@ async function main() {
         return;
     }
     if (command === "setup") {
-        const { options, positionals, help } = parse(argv, ["cwd"], ["json", "enable-review-gate", "disable-review-gate"]);
+        const { options, positionals, help } = parse(argv, COMMAND_OPTIONS.setup.values, COMMAND_OPTIONS.setup.booleans);
         if (help) {
             console.log(usage());
             return;
@@ -108,33 +97,41 @@ async function main() {
         const enable = options["enable-review-gate"];
         if (enable && options["disable-review-gate"])
             throw new Error(t("cli.enable_or_disable_gate"));
-        // 引数なしのコマンドは、空の文字列 1 つを渡すことがある。
         const unknown = positionals.find((value) => value.trim());
         if (unknown)
             throw new Error(t("cli.unknown_setup_argument", { argument: unknown }));
         const cwd = path.resolve(options.cwd ?? process.cwd());
-        const changed = Boolean(enable || options["disable-review-gate"]);
-        let enabled = false;
+        let changed = Boolean(enable || options["disable-review-gate"]);
+        let gate;
+        let saveError;
         try {
             const store = openStore(resolveWorkspaceRoot(cwd));
-            if (changed)
-                setReviewGate(store, Boolean(enable));
-            enabled = isReviewGateEnabled(store);
+            if (changed) {
+                try {
+                    setReviewGate(store, Boolean(enable));
+                }
+                catch (error) {
+                    saveError = error.message;
+                }
+            }
+            gate = readReviewGate(store);
         }
         catch (error) {
-            // 確認だけの setup は、記録の置き場が使えなくても最後まで行う。
             if (changed)
-                throw error;
-            console.error(error.message);
+                saveError = error.message;
+            gate = { enabled: null, detail: error.message };
         }
-        const output = setupOutput(await getGrokAuthStatus(cwd), Boolean(options.json), process.platform, { enabled, changed });
+        if (saveError !== undefined)
+            changed = false;
+        const error = [saveError === undefined ? null : t("cli.gate_save_failed", { detail: saveError }), saveError === gate.detail ? null : gate.detail].filter(Boolean).join(" ");
+        const output = setupOutput(await getGrokAuthStatus(cwd), Boolean(options.json), process.platform, { enabled: gate.enabled, changed, ...(error ? { error } : {}) });
         console.log(output.text);
         if (output.failed)
             process.exitCode = 1;
         return;
     }
     if (command === "status") {
-        const { options, reference, help } = parseJobArgs(argv, ["cwd", "timeout-ms"], ["json", "wait", "all"]);
+        const { options, reference, help } = parseJobArgs(argv, COMMAND_OPTIONS.status.values, COMMAND_OPTIONS.status.booleans);
         if (help) {
             console.log(usage());
             return;
@@ -146,7 +143,7 @@ async function main() {
         return;
     }
     if (command === "result" || command === "cancel" || command === "task-resume-candidate") {
-        const { options, reference, help } = parseJobArgs(argv, ["cwd"], ["json"]);
+        const { options, reference, help } = parseJobArgs(argv, COMMAND_OPTIONS.job.values, COMMAND_OPTIONS.job.booleans);
         if (help) {
             console.log(usage());
             return;
@@ -156,21 +153,22 @@ async function main() {
         return;
     }
     if (command === "task-worker") {
-        const { options } = parse(argv, ["cwd", "job-id"], []);
+        const { options } = parse(argv, COMMAND_OPTIONS.taskWorker.values, COMMAND_OPTIONS.taskWorker.booleans);
         await runBackgroundJob(options.cwd, options["job-id"], execute);
         return;
     }
     if (REVIEW_COMMANDS.includes(command)) {
-        const { options, positionals, help } = parse(argv, ["base", "scope", "model", "effort", "cwd", "language"], ["json", "background", "wait"]);
+        const { options, positionals, help } = parse(argv, COMMAND_OPTIONS.review.values, COMMAND_OPTIONS.review.booleans);
         if (help) {
             console.log(usage());
             return;
         }
         const cwd = path.resolve(options.cwd ?? process.cwd());
         assertEffort(options);
+        if (command === "audit" && options.scope !== undefined && options.scope !== "repo")
+            unsupported(`scope ${options.scope}`, command);
         const review = { command: command, cwd, focus: positionals.join(" "), base: options.base, scope: command === "audit" ? "repo" : options.scope, model: options.model, effort: options.effort, language: options.language };
-        if (options.background) {
-            // 対象を先に決め、始まるまでに状態が変わっても、頼んだときと同じ範囲を見る。
+        if (options.background && !filterRefusal(cwd)) {
             const target = resolveReviewTarget(cwd, { base: review.base, scope: review.scope });
             if (target.mode !== "repo")
                 Object.assign(review, target.mode === "branch" ? { base: target.baseRef, scope: undefined, omittedFiles: target.omittedFiles } : { base: undefined, scope: "working-tree" });
@@ -180,7 +178,7 @@ async function main() {
         return;
     }
     if (command === "task") {
-        const { options, positionals, help } = parse(argv, ["model", "effort", "cwd", "prompt-file"], ["json", "write", "resume", "resume-last", "fresh", "stop-gate", "background", "wait"], [], { resume: RESUME_TARGET });
+        const { options, positionals, help } = parse(argv, COMMAND_OPTIONS.task.values, COMMAND_OPTIONS.task.booleans, [], { resume: RESUME_TARGET });
         if (help) {
             console.log(usage());
             return;
@@ -188,9 +186,8 @@ async function main() {
         const requestedCwd = path.resolve(options.cwd ?? process.cwd());
         assertEffort(options);
         const resumed = resolveResume(options, requestedCwd);
-        const hasPrompt = Boolean(options["prompt-file"] || positionals.length);
+        const hasPrompt = Boolean(options["prompt-file"] || positionals.some(Boolean));
         const prompt = resumed && !hasPrompt ? (await readStdinIfPiped()).trim() || CONTINUE_PROMPT : await readRunPrompt(options, positionals, requestedCwd);
-        // Grok のセッションは作業ディレクトリと結び付いている。
         const cwd = resumed && fs.existsSync(resumed.cwd) ? resumed.cwd : requestedCwd;
         const write = Boolean(options.write);
         const stopGate = Boolean(options["stop-gate"]);
@@ -201,7 +198,7 @@ async function main() {
         return;
     }
     if (command === "transfer") {
-        const { options, reference, help } = parseJobArgs(argv, ["cwd", "source", "model", "effort"], ["json"]);
+        const { options, reference, help } = parseJobArgs(argv, COMMAND_OPTIONS.transfer.values, COMMAND_OPTIONS.transfer.booleans);
         if (help) {
             console.log(usage());
             return;
@@ -215,7 +212,7 @@ async function main() {
         return;
     }
     if (command === "imagine") {
-        const { options, positionals, help } = parse(argv, ["model", "effort", "cwd", "prompt-file", "output", "aspect", "image-model", "image-edit-model"], ["json", "write", "allow-api-billing", "resume", "resume-last", "fresh", "stop-gate", "background", "wait"], ["image"]);
+        const { options, positionals, help } = parse(argv, COMMAND_OPTIONS.imagine.values, COMMAND_OPTIONS.imagine.booleans, COMMAND_OPTIONS.imagine.lists);
         if (help) {
             console.log(usage());
             return;
@@ -245,7 +242,7 @@ async function main() {
         return;
     }
     if (command === "video") {
-        const { options, positionals, help } = parse(argv, ["model", "effort", "cwd", "prompt-file", "output", "duration", "resolution", "aspect", "first-frame", "last-frame"], ["json", "write", "allow-api-billing", "resume", "resume-last", "fresh", "stop-gate", "background", "wait"]);
+        const { options, positionals, help } = parse(argv, COMMAND_OPTIONS.video.values, COMMAND_OPTIONS.video.booleans);
         if (help) {
             console.log(usage());
             return;
@@ -263,7 +260,6 @@ async function main() {
         const resolution = parseVideoResolution(options.resolution);
         const firstFrame = assertVideoFrame(cwd, "--first-frame", options["first-frame"]);
         const lastFrame = assertVideoFrame(cwd, "--last-frame", options["last-frame"]);
-        // reference_to_video は参照素材が無いと生成できないため、利用枠を使う前に止める。
         if (!firstFrame && !lastFrame)
             throw new Error(t("video.frame_required"));
         const request = await readRunPrompt(options, positionals, cwd);
@@ -275,7 +271,6 @@ async function main() {
         const toolArguments = [
             `- duration: ${duration}`,
             `- resolution_name: "${resolution}"`,
-            // aspect_ratio はツールの必須引数。
             options.aspect ? `- aspect_ratio: "${options.aspect}"` : "- aspect_ratio: the value that matches the pinned frame image",
             ...(firstFrame ? [`- first_frame: ${JSON.stringify(firstFrame)}`] : []),
             ...(lastFrame ? [`- last_frame: ${JSON.stringify(lastFrame)}`] : [])

@@ -15,11 +15,8 @@ const targets = [
     ["arm64", "aarch64-pc-windows-gnullvm"],
 ];
 const toolchain = rustToolchainVersion;
-// 配布物は固定 profile で生成する。`--config` が封じるのは profile 単位の値と CARGO_PROFILE_* だけで、
-// 外部 config.toml の [profile.release.package.*] や [env] は残りうるため、検出時は警告する。
 const releaseProfile = ["strip=\"symbols\"", "opt-level=3", "debug=false", "debug-assertions=false", "overflow-checks=false",
     "lto=false", "codegen-units=16", "panic=\"unwind\"", "incremental=false"];
-// 継承された Rust・リンカー・ライブラリの設定を除く（Windows の環境変数名は大文字小文字を区別しない）。PATH は別に組み立てる。
 const removedEnvironment = [/^rustflags$/, /^cargo_encoded_rustflags$/, /^rustc/, /^cargo_build_rustc/, /^cargo_build_rustflags$/,
     /^cargo_build_target$/, /^cargo_target_.+_(linker|rustflags|runner)$/, /^cargo_incremental$/, /^cargo_build_incremental$/,
     /^cargo_profile_/, /^lib$/, /^libpath$/, /^include$/, /^link$/, /^_link_$/, /^library_path$/, /^cpath$/,
@@ -29,7 +26,6 @@ const removedEnvironment = [/^rustflags$/, /^cargo_encoded_rustflags$/, /^rustc/
 function hash(file) {
     return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 }
-/** 外部 config.toml は [profile.release.package.*] や [env] を持ちうるので、見つけたら警告する。 */
 function warnAboutCargoConfig(cargoHome) {
     const candidates = [...(cargoHome ? [path.join(cargoHome, "config.toml"), path.join(cargoHome, "config")] : []),
         path.join(root, ".cargo/config.toml"), path.join(root, ".cargo/config"),
@@ -49,7 +45,6 @@ function main() {
     const llvm = installedLlvmMingw(root);
     if (!llvm)
         throw new Error(`Pinned llvm-mingw ${llvmMingwRelease} is not installed; run \`bun run setup:native\`.`);
-    // 通常ビルドのキャッシュと照合用出力を分け、配布物は全ターゲット成功後だけ更新する。
     if (process.env.CARGO_TARGET_DIR && !path.isAbsolute(process.env.CARGO_TARGET_DIR)) {
         throw new Error("CARGO_TARGET_DIR must be an absolute path.");
     }
@@ -66,13 +61,11 @@ function main() {
     console.log(`Canonical native toolchain: Rust ${toolchain} (${canonicalNativeHost}), llvm-mingw ${llvmMingwRelease} (LLVM ${llvmMingwLlvmVersion}, UCRT)`);
     const cargoHome = process.env.CARGO_HOME || (process.env.USERPROFILE ? path.join(process.env.USERPROFILE, ".cargo") : undefined);
     warnAboutCargoConfig(cargoHome);
-    // 配布物は固定 flags で生成し、呼出し元の RUSTFLAGS を混入させない。
     const flags = ["-C", "target-feature=+crt-static", "-C", "link-self-contained=no", "-C", "link-arg=-Wl,--no-insert-timestamp",
         "-C", "link-arg=-Wno-unused-command-line-argument",
         `--remap-path-prefix=${root}=/grok-plugin`];
     if (cargoHome)
         flags.push(`--remap-path-prefix=${path.resolve(cargoHome)}=/cargo-home`);
-    // 通常生成と照合生成で出力先が異なっても、埋込みパスは同じ仮想ルートにする。
     flags.push(`--remap-path-prefix=${targetDir}=/grok-native-target`);
     const baseEnv = { ...rustEnv };
     for (const key of Object.keys(baseEnv)) {
@@ -115,7 +108,6 @@ function main() {
             throw new Error(`Cargo did not emit grok-windows-helper for ${target}.`);
         artifacts.push({ arch, source: executable, destination: path.join(root, "plugins/grok/bin", `win32-${arch}`, "grok-windows-helper.exe") });
     }
-    // コピー・照合の前に PE の性質と、ビルド環境のパス漏れを確かめる。
     const locations = [root, ...(cargoHome ? [cargoHome] : []), targetDir, llvm, os.homedir()];
     for (const { arch, source } of artifacts) {
         const problems = inspectPe(source, arch);

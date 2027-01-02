@@ -6,7 +6,7 @@ Claude Code 또는 Codex에서 Grok Build를 실행하여 코드 리뷰, 저장�
 
 ## 요구 사항 및 설치
 
-[Grok Build](https://x.ai/cli)를 설치하고(`grok agent stdio`를 지원해야 하며, 필요하면 `grok update`를 실행하십시오), 로그인하거나 API 키를 설정한 다음 Git 2.45 이상(또는 `--no-lazy-fetch`가 백포트된 Git 빌드)을 설치하십시오. Windows, macOS, Linux에서는 Bun 1.5.0 이상을 설치하십시오. Node.js는 사용하지 않습니다. Grok 사용 요금은 사용한 계정 또는 API 키에 청구됩니다. Windows helper는 번들되어 있으므로 Rust나 MSVC가 필요하지 않습니다.
+[Grok Build](https://x.ai/cli)를 설치하고(`grok agent stdio`를 지원해야 하며, 필요하면 `grok update`를 실행하십시오), 로그인하거나 API 키를 설정한 다음 Git 2.45 이상(또는 `--no-lazy-fetch`가 백포트된 Git 빌드)을 설치하십시오. Windows, macOS, Linux에서는 Bun 1.5.0 이상을 설치하십시오. Node.js는 사용하지 않습니다. Grok 사용 요금은 사용한 계정 또는 API 키에 청구됩니다. Windows helper는 번들되어 있으므로 Rust나 MSVC가 필요하지 않습니다. Windows 에서는 PATH 에 `git.exe` 가 있어야 합니다. `git.cmd` 만 있는 환경은 지원하지 않습니다.
 
 Claude Code에서:
 
@@ -32,18 +32,20 @@ codex plugin add grok@kagayoi-grok
 
 Claude Code는 `/grok:review`, `/grok:adversarial-review`, `/grok:audit`, `/grok:imagine`, `/grok:video`, `/grok:rescue`, `/grok:status`, `/grok:result`, `/grok:cancel`, `/grok:transfer`, `/grok:x`, `/grok:setup`을 제공합니다. Codex에서는 해당하는 `grok:source-command-<name>` skill을 선택하십시오. 리뷰, 감사, X 검색은 읽기 전용이며, rescue는 편집을 요청할 수 있습니다. 설치 또는 인증에 실패하면 `/grok:setup`을 실행하십시오. `/grok:setup`은 사용 가능한 모델, 기본 모델, 그리고 Grok이 알려 줄 수 있는 경우 요금제의 남은 사용량도 표시합니다.
 
-- `/grok:review --scope working-tree`는 커밋되지 않은 변경 사항을 리뷰합니다. Windows에서 `auto`와 `working-tree`는 완전하고 안전한 스냅샷이 필요하며, 없으면 실패합니다. macOS/Linux에서는 Git content filter를 사용하는 파일처럼 안전하게 읽을 수 없는 파일을 제외하고 결과에 목록으로 표시합니다. 커밋된 변경 사항에는 `--scope branch` 또는 `--base <ref>`를 사용하십시오.
+- `/grok:review --scope working-tree`는 커밋되지 않은 변경 사항을 리뷰합니다. Windows에서 `auto`와 `working-tree`는 완전하고 안전한 스냅샷이 필요하며, 없으면 실패합니다. macOS/Linux에서는 수정한 Git LFS 파일처럼 안전하게 읽을 수 없는 파일을 제외하고 결과에 목록으로 표시합니다. 커밋된 변경 사항에는 `--scope branch` 또는 `--base <ref>`를 사용하십시오. Windows에서는 Git LFS에 지정된 파일(추적·미추적)이 있는 저장소에서 `working-tree`와, 커밋되지 않은 변경 사항이 있을 때의 `auto`를 사용할 수 없습니다. `--scope branch` 또는 `--base <ref>`를 사용하십시오.
 - `/grok:audit authentication`은 저장소 전체 감사의 초점을 좁힙니다. `/grok:rescue <task>`는 작업을 위임합니다. 리뷰, 적대적 리뷰, 감사는 `--language <BCP 47 tag>`와 `--effort <low|medium|high>`를 받습니다.
 - `/grok:imagine <description>`은 생성된 이미지를 워크스페이스의 `grok-imagine/` 또는 워크스페이스 내부의 `--output <path>`로 복사합니다. `grok login`을 사용하면 구독의 공유 주간 사용량 풀을 사용합니다. `XAI_API_KEY`가 설정되어 있으면 `--allow-api-billing`을 전달할 때까지 중단됩니다. API 이미지는 xAI 요금으로 청구됩니다(`grok-imagine-image-2.0`은 이미지당 $0.04부터).
 - `/grok:video --first-frame <path> <description>`는 짧은 동영상 1개(기본 8초, 720p)를 생성해 MP4를 작업 공간의 `grok-video/` 또는 작업 공간 안의 `--output <name>`에 복사합니다. `--duration <1-15>`, `--resolution <480p|720p>`, `--aspect <1:1|16:9|9:16|4:3|3:4|3:2|2:3>`, `--first-frame`, `--last-frame`로 설정하며, 프레임 이미지는 작업 공간 안 파일의 절대 경로입니다. 과금 방식은 `--allow-api-billing`을 포함해 `/grok:imagine`과 같습니다. 자동으로 다시 생성하지 않습니다. Zero Data Retention 설정 때문에 거부되면 grok에서 `/privacy`로 변경하세요. `--first-frame`과 `--last-frame` 중 하나는 필수입니다.
 
 companion은 읽기 전용 권한 허용 목록을 적용하고 ACP 파일 요청 경로를 검사합니다. 명시적으로 요청한 쓰기 작업은 워크스페이스를 수정할 수 있습니다. OS 샌드박스가 아니며, 심볼릭 링크를 통한 접근을 포함해 완전한 접근 격리를 보장하지 않습니다. Grok의 출력과 변경 사항을 검토한 후에 사용하십시오.
 
+git-crypt나 자체 git filter를 사용하거나 사용한 흔적(속성, 기록, 로컬 git 설정, 서브모듈, 내부 저장소)이 있는 저장소는 리뷰하지 않으며, 이를 우회하는 옵션은 없습니다. Git LFS만 사용하는 저장소는 리뷰할 수 있습니다. 흔적이 어디에도 남아 있지 않은 저장소는 구별할 수 없습니다. 종료 시 리뷰는 Claude가 멈추도록 허용하고 리뷰하지 않았음을 표시합니다.
+
 ### 백그라운드 실행, 재개, 인계
 
 - 기본적으로 포그라운드에서 실행하고 결과를 직접 반환합니다. 리뷰, 적대적 리뷰, 감사, rescue에 `--background`를 붙이면 작업 ID를 즉시 반환합니다. `/grok:status [job-id]`는 진행 상황을 표시하고(`--wait`는 작업이 끝날 때까지 대기), `/grok:result [job-id]`는 답변을 표시하며, `/grok:cancel [job-id]`는 작업을 중지합니다. 포그라운드 실행도 목록에 표시됩니다.
 - `/grok:rescue --resume [job-id] <task>`는 같은 저장소의 이전 rescue 작업을 해당 Grok 세션에서 이어서 진행하고, `--fresh`는 새로 시작합니다. 편집 권한은 이전 실행에서 이어받지 않습니다.
-- `/grok:transfer [--source <claude-jsonl>]`(Claude Code 전용)은 현재 Claude 대화를 새 Grok 세션에 전달하고, 이어서 진행할 수 있는 `grok --resume <session-id>` 명령을 표시합니다. 사용자와 Claude가 작성한 글은 xAI로 전송되며, 도구 입출력, 사고 과정, 하위 에이전트 메시지는 제외됩니다. `~/.claude/projects` 안의 기록만 사용할 수 있습니다.
+- `/grok:transfer [--source <claude-jsonl>]`(Claude Code 전용)은 현재 Claude 대화를 새 Grok 세션에 전달하고, 이어서 진행할 수 있는 `grok --resume <session-id>` 명령을 표시합니다. 사용자와 Claude가 작성한 글은 xAI로 전송되며, 도구 입출력, 사고 과정, 하위 에이전트 메시지는 제외됩니다. `~/.claude/projects` 안의 기록만 사용할 수 있습니다. 공백이 포함된 경로는 작은따옴표로 감싸세요.
 - `/grok:setup --enable-review-gate`(Claude Code 전용)를 실행하면 이 저장소에서 Claude가 응답을 마칠 때마다 Grok이 직전 작업을 리뷰합니다. Grok이 문제를 찾으면 Claude가 한 번 더 이어서 수정합니다. 기본값은 꺼짐이며, 리뷰할 때마다 Grok 사용량이 소모됩니다. `--disable-review-gate`로 끄십시오.
 - 작업 기록은 저장소 밖의 플러그인 데이터 디렉터리에 저장소당 최대 50개까지 보관됩니다. 답변과 요청문의 처음 96자가 포함됩니다. Claude Code 세션이 끝나면 해당 세션의 실행 중인 작업을 중지하고 기록을 삭제합니다.
 

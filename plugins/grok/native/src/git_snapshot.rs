@@ -1,4 +1,3 @@
-//! Windows 作業ツリーを、固定したディレクトリと同一ファイルハンドルから読む。
 use std::collections::HashSet;
 use std::io::{Read, Write};
 
@@ -7,7 +6,6 @@ use serde_json::{json, Value};
 const ERROR: &str = "Working tree snapshot reader could not establish a complete safe snapshot.";
 const MAX_FILES: usize = 2000;
 const MAX_BYTES: usize = 8 * 1024 * 1024;
-// JSON エスケープを含む最大 2000 * 30000 UTF-16 単位の要求を収容する。
 const MAX_REQUEST: u64 = 360_100_000;
 
 fn invalid<T>() -> Result<T, String> {
@@ -54,7 +52,6 @@ fn valid_component(part: &str, reject_git: bool) -> bool {
             && matches!(stem.as_bytes()[3], b'1'..=b'9')))
 }
 
-/// 一つの UTF-8 JSON 要求を読み、成功時だけ完全な応答を出力する。
 pub fn run() -> Result<(), String> {
     let mut input = Vec::new();
     std::io::stdin().lock().take(MAX_REQUEST + 1).read_to_end(&mut input).map_err(|_| ERROR)?;
@@ -72,7 +69,6 @@ pub fn run() -> Result<(), String> {
         serde_json::to_writer(&mut stdout, &response).map_err(|_| ERROR)?;
         stdout.write_all(b"\n").map_err(|_| ERROR)?;
         stdout.flush().map_err(|_| ERROR)?;
-        // snapshot のハンドルは JSON の出力が終了するまで保持する。
         drop(snapshot);
         Ok(())
     }
@@ -100,10 +96,12 @@ mod windows {
         GetFinalPathNameByHandleW, BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS,
         FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_TYPE_DISK, OPEN_EXISTING,
     };
+    use windows_sys::Win32::Globalization::{CompareStringOrdinal, CSTR_EQUAL};
     use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
     const READ: u32 = 0x8000_0000;
     const NAME_NOT_FOUND: i32 = 0xc000_0034u32 as i32;
+    const NOT_A_DIRECTORY: i32 = 0xc000_0103u32 as i32;
     const OPEN_REPARSE: u32 = 0x0020_0000;
     const DIRECTORY: u32 = 1;
     const SYNCHRONOUS_NONALERT: u32 = 0x20;
@@ -141,7 +139,6 @@ mod windows {
         Ok(buffer)
     }
 
-    // OBJ_CASE_INSENSITIVE を付けず、単一成分を固定した親から解決する。
     fn open_relative(parent: HANDLE, component: &str, directory: bool) -> Result<Option<OwnedHandle>, String> {
         if !valid_component(component, false) {
             return invalid();
@@ -163,7 +160,6 @@ mod windows {
         let mut io: IO_STATUS_BLOCK = unsafe { zeroed() };
         let mut raw: HANDLE = null_mut();
         let options = OPEN_REPARSE | if directory { DIRECTORY } else { SYNCHRONOUS_NONALERT };
-        // 同期 I/O は GENERIC_READ に加え SYNCHRONIZE の明示指定が必要。
         let access = READ | if directory { 0 } else { SYNCHRONIZE };
         let status = unsafe { NtCreateFile(&mut raw, access, &attributes, &mut io, null(), 0, FILE_SHARE_READ, 1, options, null(), 0) };
         let handle = if raw.is_null() || raw == INVALID_HANDLE_VALUE { None } else {
@@ -173,10 +169,23 @@ mod windows {
             drop(handle);
             return Ok(None);
         }
+        if directory && status == NOT_A_DIRECTORY {
+            let file = open_relative(parent, component, false)?.ok_or(ERROR)?;
+            if information(file.as_raw_handle())?.dwFileAttributes & 0x400 == 0 {
+                return Ok(None);
+            }
+            return invalid();
+        }
         if status != 0 || handle.is_none() {
             return invalid();
         }
         Ok(handle)
+    }
+
+    fn same_path(actual: &[u16], expected: &[u16]) -> bool {
+        unsafe {
+            CompareStringOrdinal(actual.as_ptr(), actual.len() as i32, expected.as_ptr(), expected.len() as i32, 1) == CSTR_EQUAL
+        }
     }
 
     fn check_directory(handle: HANDLE, expected: &str, scratch: &mut [u16]) -> Result<(), String> {
@@ -187,7 +196,7 @@ mod windows {
         let mut actual = final_path(handle, scratch)?;
         while actual.last() == Some(&92) { actual = &actual[..actual.len() - 1]; }
         let expected: Vec<u16> = format!("\\\\?\\{}", expected.trim_end_matches('\\')).encode_utf16().collect();
-        if actual != expected { return invalid(); }
+        if !same_path(actual, &expected) { return invalid(); }
         Ok(())
     }
 
@@ -200,7 +209,6 @@ mod windows {
         {
             return invalid();
         }
-        // C: は drive-relative なので、元の要求が C:\ であることも確認する。
         if requested_root.as_bytes().get(2) != Some(&b'\\') { return invalid(); }
         let drive = format!("{}\\", &root[..2]);
         if unsafe { GetDriveTypeW(wide(&drive).as_ptr()) } != 3 { return invalid(); }
@@ -261,11 +269,15 @@ mod windows {
                 continue;
             };
             let info = information(handle.as_raw_handle())?;
+            if info.dwFileAttributes & 0x410 == 0x10 {
+                entries.push(json!({"path": relative, "missing": true}));
+                continue;
+            }
             if info.dwFileAttributes & 0x450 != 0 || info.nNumberOfLinks != 1
                 || unsafe { GetFileType(handle.as_raw_handle()) } != FILE_TYPE_DISK
             { return invalid(); }
             let expected: Vec<u16> = format!("{}{}", prefix, relative.replace('/', "\\")).encode_utf16().collect();
-            if final_path(handle.as_raw_handle(), &mut scratch)? != expected { return invalid(); }
+            if !same_path(final_path(handle.as_raw_handle(), &mut scratch)?, &expected) { return invalid(); }
             let length = ((info.nFileSizeHigh as u64) << 32) | info.nFileSizeLow as u64;
             if length > MAX_BYTES as u64 || total + length as usize > MAX_BYTES { return invalid(); }
             total += length as usize;
@@ -276,7 +288,7 @@ mod windows {
             if file.read(&mut extra).map_err(|_| ERROR)? != 0 { return invalid(); }
             let after = information(file.as_raw_handle())?;
             if after.nFileSizeHigh != info.nFileSizeHigh || after.nFileSizeLow != info.nFileSizeLow
-                || final_path(file.as_raw_handle(), &mut scratch)? != expected
+                || !same_path(final_path(file.as_raw_handle(), &mut scratch)?, &expected)
             { return invalid(); }
             entries.push(json!({"path": relative, "content": base64::engine::general_purpose::STANDARD.encode(content)}));
             files.push(file);
@@ -297,5 +309,69 @@ mod tests {
         }
         assert!(validate_paths(&json!(["src/file.txt", "missing/file.txt"])).is_ok());
         assert!(validate_paths(&json!(vec!["a"; MAX_FILES + 1])).is_err());
+    }
+
+    #[cfg(windows)]
+    struct Fixture(std::path::PathBuf);
+
+    #[cfg(windows)]
+    impl Fixture {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!("grok-snapshot-{name}-{}", std::process::id()));
+            std::fs::create_dir_all(path.join("root")).unwrap();
+            Fixture(path)
+        }
+
+        fn read(&self, paths: &[&str]) -> Result<Vec<Option<String>>, String> {
+            let root = std::fs::canonicalize(self.0.join("root")).unwrap();
+            let root = root.to_str().unwrap().trim_start_matches(r"\\?\").to_owned();
+            let paths: Vec<String> = paths.iter().map(|path| (*path).to_owned()).collect();
+            let snapshot = windows::snapshot(&root, &paths)?;
+            Ok(snapshot.entries.iter().map(|entry| entry.get("content").and_then(Value::as_str).map(str::to_owned)).collect())
+        }
+    }
+
+    #[cfg(windows)]
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir(self.0.join("root").join("link"));
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reads_replaced_files_and_folders_as_missing() {
+        let fixture = Fixture::new("replaced");
+        let root = fixture.0.join("root");
+        std::fs::create_dir(root.join("now-folder")).unwrap();
+        std::fs::write(root.join("now-file"), "x").unwrap();
+        assert_eq!(fixture.read(&["now-folder", "now-file/inner/a", "now-file/a"]).unwrap(), vec![None, None, None]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rejects_junctions_even_when_broken() {
+        let fixture = Fixture::new("junction");
+        let (link, target) = (fixture.0.join("root").join("link"), fixture.0.join("target"));
+        std::fs::create_dir(&target).unwrap();
+        let made = std::process::Command::new("cmd").args(["/d", "/c", "mklink", "/J"]).arg(&link).arg(&target).output().unwrap();
+        assert!(made.status.success());
+        for _ in 0..2 {
+            assert!(fixture.read(&["link"]).is_err());
+            assert!(fixture.read(&["link/a"]).is_err());
+            let _ = std::fs::remove_dir(&target);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reads_names_that_differ_only_in_case() {
+        let fixture = Fixture::new("case");
+        let root = fixture.0.join("root");
+        std::fs::create_dir(root.join("Folder")).unwrap();
+        std::fs::write(root.join("Folder").join("A.txt"), "x").unwrap();
+        std::fs::write(root.join("File.txt"), "x").unwrap();
+        assert_eq!(fixture.read(&["folder/a.txt", "file.txt"]).unwrap(), vec![Some("eA==".to_owned()), Some("eA==".to_owned())]);
     }
 }

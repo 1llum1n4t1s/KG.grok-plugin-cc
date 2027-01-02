@@ -14,7 +14,6 @@ if (process.argv.includes("--owned-child")) {
     stdio: ["ignore", "ignore", "ignore", "ipc"]
   });
   const ready = new Promise(resolve => child.once("message", resolve));
-  // On POSIX, reap our child before exiting so a zombie cannot retain the group.
   process.on("SIGTERM", () => {
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
     child.once("exit", () => process.exit(0));

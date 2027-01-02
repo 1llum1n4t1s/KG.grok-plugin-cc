@@ -1,6 +1,3 @@
-// companion を fake grok（tests/fake-grok-fixture）と使い捨ての git リポジトリで動かす。実物の grok も利用枠も使わない。
-//   driver.mjs                  smoke（help・setup・task・review）
-//   driver.mjs run <args...>    同じ環境で companion を任意の引数で実行する（fake の返答は固定）
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -27,7 +24,6 @@ try {
   const argv = process.argv.slice(2);
   const custom = argv[0] === 'run';
 
-  // fixture は Windows でテスト用 shim の存在を要求するだけなので、仮の値を渡して fake を直接コンパイルする。
   if (process.platform === 'win32') process.env.GROK_TEST_SHIM = process.execPath;
   const fake = installFakeGrok({ replies: [{ text: custom ? JSON.stringify(review) : 'driver reply' }, { text: JSON.stringify(review) }] });
   binDir = fake.binDir;
@@ -69,7 +65,6 @@ try {
     assert.match(task.stdout, /driver reply/);
     assert.match(fake.readState().prompts.at(-1), /explain sum\.ts/);
     console.log('task: 入力したプロンプトが grok に届き、返答 "driver reply" が出た');
-    // fake は起動ごとに返答を先頭から使うので、review 用にシナリオを差し替える。
     writeFileSync(env.FAKE_GROK_SCENARIO, JSON.stringify({ replies: [{ text: JSON.stringify(review) }] }));
     const reviewed = run(['review', '--json', '--base', 'main']);
     assert.equal(reviewed.status, 0, reviewed.stdout + reviewed.stderr);

@@ -1,23 +1,9 @@
-/**
- * Grok Build の `grok agent stdio` が話す ACP (Agent Client Protocol) クライアント。
- *
- * 本家 codex-plugin-cc の app-server.mjs（Codex 独自 JSON-RPC）を置き換えたもの。
- * JSON-RPC のフレーミングと保留リクエスト管理は本家の構造をそのまま引き継ぎ、
- * 以下の ACP 固有の差分を足している。
- *
- *   1. initialize のパラメータが {protocolVersion, clientCapabilities} である
- *   2. ACP には `initialized` 通知がない（LSP 由来の作法を持たない）
- *   3. agent → client 方向のリクエストが実在する
- *      （session/request_permission, fs/read_text_file, fs/write_text_file）
- *      本家 Codex 版はここを一律 -32601 で突き返していたが、ACP では応答しないと
- *      エージェントの実行が止まるため、ハンドラを差し込めるようにしている。
- *
- */
 import fs from "node:fs";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import childProcess from "node:child_process";
 import { spawnWindowsAgent } from "./windows-agent.mjs";
+import { withoutRepositoryVariables } from "./git-env.mjs";
 import { JsonlFramer } from "./jsonl.mjs";
 import { t } from "./i18n.mjs";
 import { answerAgentRequest, buildJsonRpcError } from "./acp-requests.mjs";
@@ -27,32 +13,26 @@ export { containWorkspacePath, createAllowAllPermissionResponder, createReadOnly
 const PLUGIN_MANIFEST_URL = new URL("../../.codex-plugin/plugin.json", import.meta.url);
 const PLUGIN_MANIFEST = JSON.parse(fs.readFileSync(PLUGIN_MANIFEST_URL, "utf8"));
 const POSIX_AGENT_SUPERVISOR = fileURLToPath(new URL("./posix-agent-supervisor.mjs", import.meta.url));
-// 監督の Bun は作業対象を cwd に起動するため、対象の bunfig.toml（preload）を読ませない。
 const BUN_CONFIG = fileURLToPath(new URL("../../config/bunfig.toml", import.meta.url));
 const promptFailureEvidence = new WeakMap();
 const promptSuccessEvidence = new WeakMap();
-/** 実際の prompt RPC 応答を受けた時点の停止・未送信証拠を返す。 */
 export function getAcpPromptFailureEvidence(error, client) {
     if (!error || typeof error !== "object")
         return null;
     const record = promptFailureEvidence.get(error);
     return record && record.client === client ? record.evidence : null;
 }
-/** 実際の prompt RPC 成功応答と、受信時の終了理由を返す。 */
 export function getAcpPromptSuccessEvidence(response, client) {
     if (!response || typeof response !== "object")
         return null;
     const record = promptSuccessEvidence.get(response);
     return record && record.client === client ? record.evidence : null;
 }
-/** ACP のプロトコル版。grok 0.2.x は 1 を返す。 */
 const ACP_PROTOCOL_VERSION = 1;
 const DIRECT_HANDSHAKE_TIMEOUT_MS = 10_000;
 const CONTROL_RPC_TIMEOUT_MS = 30_000;
 const CLOSE_TIMEOUT_MS = 1_000;
-// 前景の単一セッション中に stderr が増え続けても、直近の診断だけを最大64K UTF-16コード単位で保持する。
 const STDERR_RETENTION_LIMIT = 65_536;
-/** callback / transport 由来の例外を、agent の RPC 応答証拠と混同しない。 */
 function normalizeTransportError(value) {
     try {
         const candidate = value;
@@ -77,15 +57,6 @@ const DEFAULT_CLIENT_INFO = {
     title: "Grok Plugin",
     version: PLUGIN_MANIFEST.version ?? "0.0.0"
 };
-/**
- * 既定のクライアント能力。
- *
- * fs.readTextFile / writeTextFile を false で申告すると、Grok は自前の
- * ファイルツールで読み書きするため、こちら側へファイル I/O の逆リクエストが
- * 飛んでこない。レビュー用途では Grok に直接読ませたいので false を既定にする。
- * 呼び出し側が true にした場合は handleServerRequest が実ファイルを扱う。
- *
- */
 const DEFAULT_CLIENT_CAPABILITIES = {
     fs: { readTextFile: false, writeTextFile: false },
     terminal: false
@@ -104,7 +75,6 @@ class AcpClientBase {
         this.permissionHandler = options.permissionHandler ?? null;
         this.writeDeniedHandler = options.onWriteDenied ?? null;
         this.framer = new JsonlFramer((line) => this.handleLine(line));
-        /** initialize の応答。モデル一覧や capabilities の確認に使う。 */
         this.initializeResult = null;
         this.exitPromise = new Promise((resolve) => {
             this.resolveExit = resolve;
@@ -181,7 +151,6 @@ class AcpClientBase {
             this.framer.push(chunk);
         }
         catch (error) {
-            // 通知処理の I/O 失敗も接続を閉じ、未完了の要求へ元の原因を返す。
             this.handleExit(error, true);
         }
     }
@@ -189,7 +158,6 @@ class AcpClientBase {
         const tail = chunk.length >= STDERR_RETENTION_LIMIT
             ? chunk.slice(-STDERR_RETENTION_LIMIT)
             : (this.stderr + chunk).slice(-STDERR_RETENTION_LIMIT);
-        // 切断位置がサロゲートペアの途中なら、不完全な先頭だけを除く。
         const first = tail.charCodeAt(0);
         this.stderr = first >= 0xdc00 && first <= 0xdfff ? tail.slice(1) : tail;
     }
@@ -219,7 +187,6 @@ class AcpClientBase {
                 return;
         }
     }
-    /** 保留中の要求へ応答を渡す。session/prompt の応答には、受信時点の証拠を結び付ける。 */
     handleResponse(message) {
         const pending = this.pending.get(message.id);
         if (!pending) {
@@ -242,10 +209,6 @@ class AcpClientBase {
         }
         pending.resolve(settlement.result);
     }
-    /**
-     * agent → client 方向のリクエストに応答する。
-     * 応答しないとエージェント側のターンが待ち続けて固まるため、処理の失敗も -32603 で返す。
-     */
     handleServerRequest(message) {
         if (this.closed)
             return;
@@ -279,9 +242,6 @@ class AcpClientBase {
         this.resolveExit(undefined);
         void this.close().catch(() => { });
     }
-    /**
-     * ACP のハンドシェイク。Grok 版と違い `initialized` 通知は送らない。
-     */
     async performInitialize() {
         this.initializeResult = await this.request("initialize", {
             protocolVersion: this.options.protocolVersion ?? ACP_PROTOCOL_VERSION,
@@ -317,18 +277,12 @@ class SpawnedAcpClient extends AcpClientBase {
         if (this.closed || this.closeStarted)
             throw new Error("Direct Grok agent was closed before startup.");
         const command = this.options.grokBin ?? "grok";
-        // Windows では shell が要る。PATH / PATHEXT の解決に加えて、
-        // `.cmd` / `.bat` は shell 無しでは起動できないため。
-        // ここで `process.env.SHELL` を使ってはいけない。Git Bash 環境では
-        // bash が選ばれ、`C:\Users\...` のバックスラッシュをエスケープとして
-        // 食って `C:Users...` に化ける。`true` なら cmd.exe が使われる。
         const useShell = process.platform === "win32";
+        const env = withoutRepositoryVariables(this.options.env ?? process.env);
         const args = ["agent", "stdio"];
-        // shell 有効のまま渡した引数配列はクォートされずに連結されるため、
-        // shell のときは spawnWindowsAgent がクォートして 1 本の文字列へ畳む。
         if (useShell) {
             this.windowsOwnedStartup = spawnWindowsAgent(this.cwd, command, args, {
-                env: this.options.env ?? process.env,
+                env,
                 beforeSpawn: () => {
                     if (this.closed || this.closeStarted)
                         throw new Error("Direct Grok agent was closed before supervisor startup.");
@@ -353,7 +307,7 @@ class SpawnedAcpClient extends AcpClientBase {
                 this.directAgentSpawnAttempted = true;
                 this.proc = childProcess.spawn(process.execPath, [`--config=${BUN_CONFIG}`, "--no-env-file", POSIX_AGENT_SUPERVISOR, command, ...args], {
                     cwd: this.cwd,
-                    env: this.options.env ?? process.env,
+                    env,
                     stdio: ["pipe", "pipe", "pipe", "pipe"],
                     shell: false,
                     detached: true,
@@ -362,7 +316,6 @@ class SpawnedAcpClient extends AcpClientBase {
                 return this.proc;
             };
             spawnChild();
-            // PIDだけを受け取る停止APIを作らず、このspawnの直子だけをclosureに固定する。
             const child = this.proc;
             const groupPid = child.pid;
             if (groupPid)
@@ -375,13 +328,11 @@ class SpawnedAcpClient extends AcpClientBase {
             let startedResolve;
             let startedReject;
             const started = new Promise((resolve, reject) => { startedResolve = resolve; startedReject = reject; });
-            // 正常pipe経路は起動待ちを要求しないが、errorの未処理rejectionは作らない。
             void started.catch(() => { });
             child.once("spawn", () => { spawnObserved = true; this.#posixSpawnNeverStarted = false; startedResolve(); });
             child.on("error", (error) => { spawnError ??= error; startedReject(error); this.handleExit(error); });
             for (const pipe of [child.stdin, child.stdout, child.stderr])
                 pipe?.on("error", error => this.handleExit(error));
-            // 制御 pipe の error で未処理例外にしない。pipe 欠落の検査より前に一度だけ登録する。
             child.stdio?.[3]?.on("error", () => { });
             child.once("exit", () => { childExited = true; });
             this.#posixChildClosed = new Promise((resolve) => {
@@ -399,10 +350,9 @@ class SpawnedAcpClient extends AcpClientBase {
                     return;
                 groupSignalled = true;
                 try {
-                    // spawn時の同じ通信路にだけ要求し、PIDを使う停止へfallbackしない。
                     child.stdio[3].write("stop\n");
                 }
-                catch { /* 後の停止証拠だけで判定する */ }
+                catch { }
             };
             this.#posixGroupIsEmpty = () => {
                 if (this.proc !== child || !Number.isInteger(groupPid) || groupPid <= 0)
@@ -416,7 +366,6 @@ class SpawnedAcpClient extends AcpClientBase {
                 }
             };
             if (!child.stdin || !child.stdout || !child.stderr || !child.stdio?.[3]) {
-                // Bunのspawn失敗は全pipeがnullになり得る。元のspawn errorを優先する。
                 await withTimeout(started, DIRECT_HANDSHAKE_TIMEOUT_MS);
                 throw new Error(t("err.acp_pipes_missing"));
             }
@@ -434,7 +383,7 @@ class SpawnedAcpClient extends AcpClientBase {
                         this.#posixAgentExit = value;
                     }
                 }
-                catch { /* 不完全な証拠は supervisor の終了状態を使う。 */ }
+                catch { }
             });
         }
         this.proc.stdout.setEncoding("utf8");
@@ -450,14 +399,12 @@ class SpawnedAcpClient extends AcpClientBase {
         });
         this.proc.stdout.on("error", (error) => this.handleExit(error));
         this.proc.stderr.on("error", (error) => this.handleExit(error));
-        // write() 後の EPIPE 等は ChildProcess ではなく stdin stream に届く。
         this.proc.stdin.on("error", (error) => {
             this.handleExit(error);
         });
         this.proc.on("error", (error) => {
             this.handleExit(error);
         });
-        // exit時点ではstdioに未読データが残り得る。最終応答と診断をdrainしてから確定する。
         this.proc.on("close", (code, signal) => {
             const stderr = this.stderr.trim();
             if (!this.windowsOwnedAgent && this.#posixAgentExit)
@@ -471,7 +418,6 @@ class SpawnedAcpClient extends AcpClientBase {
             this.handleExit(detail);
         });
         this.proc.stdout.on("data", (chunk) => this.handleChunk(chunk));
-        // guard 違反時も先に子の所有・終了監視を登録し、呼出元の close へ渡す。
         if (this.windowsOwnedAgent)
             await this.windowsOwnedAgent.ready;
         if (this.closed || this.closeStarted)
@@ -492,13 +438,12 @@ class SpawnedAcpClient extends AcpClientBase {
         this.closed = true;
         this.framer.close();
         if (process.platform === "win32") {
-            // hookから同期closeされても、monitor代入と起動gateの確定を先に終える。
             this.windowsClosePromise = Promise.resolve().then(async () => {
                 if (!this.windowsOwnedAgent && this.windowsOwnedStartup) {
                     try {
                         this.windowsOwnedAgent = await this.windowsOwnedStartup;
                     }
-                    catch { /* 終了証拠は推測しない */ }
+                    catch { }
                 }
                 if (this.windowsOwnedAgent) {
                     this.proc = this.windowsOwnedAgent.proc;
@@ -514,17 +459,14 @@ class SpawnedAcpClient extends AcpClientBase {
             await this.windowsClosePromise;
             return;
         }
-        // 同期closeが登録callback内で再入しても、ownerの代入を先に完了する。
         this.#posixClosePromise = Promise.resolve().then(async () => {
             const deadline = Date.now() + CLOSE_TIMEOUT_MS;
             if (this.proc && !this.proc.killed) {
                 this.proc.stdin?.end();
                 setTimeout(() => {
-                    // 猶予後も同じchildのfd 3へ要求し、PID/PGIDを停止権限に使わない。
                     this.#stopPosixGroup?.();
                 }, 50).unref?.();
             }
-            // protocol fatalもexitPromiseを解決するため、実子のstdio closeを別に待つ。
             if (this.proc)
                 await waitForExitWithTimeout(this.#posixChildClosed ?? this.exitPromise, Math.max(0, deadline - Date.now()));
             if (this.#posixChildIsClosed?.()) {

@@ -14,7 +14,6 @@ import {
 const root = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const downloadTimeoutMs = 30 * 60 * 1000;
 
-/** サイズとハッシュを数えながら保存する。固定サイズを超えたら中断し、不一致なら失敗する。 */
 async function download(url: string, destination: string): Promise<void> {
   const response = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(downloadTimeoutMs) });
   if (!response.ok || !response.body) throw new Error(`Download failed: HTTP ${response.status} ${url}`);
@@ -46,7 +45,6 @@ async function main(): Promise<void> {
   }
   const toolchains = path.join(root, ".toolchains");
   fs.mkdirSync(toolchains, { recursive: true });
-  // 作業物は .toolchains 配下の一意なディレクトリに置き、終了時に必ず消す。
   const work = fs.mkdtempSync(path.join(toolchains, ".fetch-"));
   try {
     const archive = path.join(work, `${llvmMingwAsset}.partial`);
@@ -62,7 +60,6 @@ async function main(): Promise<void> {
     if (entries.length !== 1 || entries[0] !== llvmMingwDirectoryName) {
       throw new Error(`Unexpected archive layout: ${entries.join(", ")}`);
     }
-    // 目印の書き込みと確認は staging 側で済ませ、最後の rename だけで「完全」な状態にする。
     const staged = path.join(staging, llvmMingwDirectoryName);
     fs.writeFileSync(path.join(staged, llvmMingwMarker), JSON.stringify({ release: llvmMingwRelease, asset: llvmMingwAsset, sha256: llvmMingwSha256 }, null, 2) + "\n");
     if (!installedLlvmMingw(root, staged)) throw new Error("The extracted llvm-mingw is missing expected tools or its marker; nothing was installed.");

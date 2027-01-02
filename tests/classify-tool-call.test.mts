@@ -4,7 +4,6 @@ import { test } from "node:test";
 import { classifyShellCommand, classifyToolCall } from "../plugins/grok/scripts/lib/grok.mjs";
 import { t } from "../plugins/grok/scripts/lib/i18n.mjs";
 
-// 判定は ACP の権限要求（params）だけで決まる純粋関数。実障害と同じ WebFetch 要求を基準に、1 項目ずつ崩して過剰許可を検出する。
 const url = "https://raw.githubusercontent.com/ip7z/7zip/26.03/C/LzmaEnc.c";
 const fetchCall = { title: `Fetch: ${url}`, kind: "fetch", rawInput: { variant: "WebFetch", url } };
 const classify = (call, cwd = null) => classifyToolCall({ toolCall: call }, cwd);

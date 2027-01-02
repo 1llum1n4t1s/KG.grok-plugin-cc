@@ -47,6 +47,22 @@ describe("buildShellCommand", () => {
         assert.equal(buildShellCommand("C:\\Program Files\\grok.exe", ["a b", ""]), '"C:\\Program Files\\grok.exe" "a b" ""');
     });
 });
+describe("command names that cmd.exe would split", () => {
+    it("quotes a command name containing , ; or = and leaves arguments as they are", () => {
+        for (const name of ["C:\\a,b\\grok.cmd", "C:\\a;b\\grok.cmd", "C:\\a=b\\grok.cmd"]) {
+            assert.equal(buildShellCommand(name, ["k=v", "a,b"]), `"${name}" k=v a,b`);
+        }
+    });
+    it("checks an absolute .exe without cmd.exe", { skip: process.platform !== "win32" }, (t) => {
+        const root = makeTempDir("grok-process-");
+        t.after(() => removeTempFixture(root, { recursive: true, force: true }));
+        const directory = path.join(root, "a%OS%b");
+        fs.mkdirSync(directory);
+        const exe = path.join(directory, "probe.exe");
+        fs.copyFileSync(path.join(process.env.SystemRoot, "System32", "whoami.exe"), exe);
+        assert.equal(binaryAvailable(exe, ["/?"], { shell: true }).available, true);
+    });
+});
 describe("runCommand", () => {
     const SHELLESS = { shell: false };
     it("stdout and a zero status", () => {
@@ -123,7 +139,6 @@ describe("binaryAvailable", () => {
         assert.equal(result.available, false);
         assert.match(result.detail, /ETIMEDOUT/);
     });
-    // Windows ではシグナル終了を実プロセスで作れないため、spawnSync を差し替える。
     it("a signal termination is not a success", (t) => {
         t.mock.method(childProcess, "spawnSync", () => ({ status: null, signal: "SIGKILL", stdout: "1.2.3", stderr: "" }));
         assert.deepEqual(binaryAvailable(NODE, ["--version"], SHELLESS), { available: false, detail: "signal SIGKILL" });
@@ -168,7 +183,6 @@ describe("formatCommandFailure", () => {
 });
 const PRIVATE_TEXT = "private command line";
 const reply = (overrides = {}) => (command, args = []) => ({ command, args, status: 0, signal: null, stdout: FILETIME, stderr: PRIVATE_TEXT, error: null, ...overrides });
-/** 診断の stderr 出力を捕捉して、テスト出力へ漏らさない。 */
 function silenceDiagnostics(t) {
     return t.mock.method(fs, "writeSync", () => 0);
 }

@@ -1,7 +1,3 @@
-/**
- * 偽の `grok agent stdio` を相手に、companion スクリプトの各コマンドを
- * 実プロセスとして走らせる統合テスト。実際の xAI API は叩かない。
- */
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -13,7 +9,6 @@ import { installFakeGrok } from "./fake-grok-fixture.mjs";
 import { makeTempDir, initGitRepo, removeTempFixture, run } from "./helpers.mjs";
 import { classifyShellCommand } from "../plugins/grok/scripts/lib/shell-allowlist.mjs";
 
-// 出力文言の検証が実行環境の表示言語に左右されないよう、英語に固定する。
 process.env.GROK_PLUGIN_LANGUAGE = "en";
 
 type FixtureIdentity = { dev: bigint; ino: bigint };
@@ -177,7 +172,6 @@ async function closeRuntimeFixture(f: RuntimeFixture) {
   }
 }
 
-// プロセス追跡（/proc・プロセスグループ）は POSIX 専用。Windows はフォルダーの削除だけを行う。
 function removeFixtureRoots(f: RuntimeFixture) {
   for (const item of f.roots) removeTempFixture(item.file, { recursive: true, force: true });
 }
@@ -303,8 +297,6 @@ childProcess.spawn = () => Object.assign(new EventEmitter(), { pid: process.pid 
   }
 });
 
-// git init・config・add・commit の 5 回の git 起動（Windows で約 0.6 秒）をテストごとに払わないよう、
-// ひな形のリポジトリをファイル単位で 1 回だけ作り、各テストはそのコピーから始める。
 let repoTemplate: string | undefined;
 function getRepoTemplate() {
   if (repoTemplate) return repoTemplate;
@@ -324,7 +316,6 @@ function addFixtureRoot(f: RuntimeFixture, file: string) {
   f.roots.push({ file, identity: fixtureIdentity(file) });
 }
 
-/** 偽 grok と使い捨ての git リポジトリを用意する。 */
 function setupWorkspace(scenario: import('./fake-grok-fixture.mjs').FakeGrokScenario) {
   const f: RuntimeFixture = { roots: [], links: [], owners: [] };
   runtimeFixtures.push(f);
@@ -366,7 +357,6 @@ function companion(args, { repo, env }) {
   return result;
 }
 
-// 失敗条件: 会話言語とfocusの不一致、Intl外の正当なBCP47、壊れたタグ、余分なJSON項目。
 for (const command of ["review", "adversarial-review", "audit"]) {
   test(`BCP47 contract: ${command} preserves English focus with Japanese conversation language`, () => {
     const workspace = setupWorkspace({ replies: [{ text: REVIEW_JSON }] });
@@ -388,9 +378,6 @@ test("legacy single argv review arguments retain automatic splitting", () => {
   assert.equal(/User focus: ([\s\S]*?)\r?\n<\/task>/.exec(prompt)?.[1], "legacy focus");
 });
 
-// 受理・拒否・正規化の全ケースは language.test.mts の単体テストが担う。
-// E2E は配線だけを確かめる。入口ごとの受理は上の「ja + focus 保持」ループが担う。
-// 正規化後の値（生の入力ではない）がプロンプトへ届くことは、前後で値が変わるタグで確かめる。
 test("BCP47 contract: review forwards the normalized tag to the prompt", () => {
   const workspace = setupWorkspace({ replies: [{ text: REVIEW_JSON }] });
   const result = companion(["review", "--language", "ja-jp", "Inspect retries"], workspace);
@@ -398,7 +385,6 @@ test("BCP47 contract: review forwards the normalized tag to the prompt", () => {
   assert.ok(workspace.fake.readState().prompts[0].includes(`BCP 47 tag "ja-JP"`));
 });
 
-// 入口ごとに配線が異なるため、拒否が agent 起動前に起きることを各入口で確かめる。
 for (const command of ["review", "adversarial-review", "audit"]) {
   test(`BCP47 contract: ${command} rejects a malformed tag before the agent starts`, () => {
     const workspace = setupWorkspace({ replies: [{ text: REVIEW_JSON }] });
@@ -409,8 +395,6 @@ for (const command of ["review", "adversarial-review", "audit"]) {
   });
 }
 
-// スキーマ違反の各判定は tests/render.test.mts の validateReviewResultShape の単体テストが担う。
-// companion がスキーマ違反を結果として公開せず、失敗として返す配線は E2E 1 件で確かめる。
 test("review schema contract: rejects an extra top-level property in the direct result", () => {
   const data = JSON.parse(REVIEW_JSON);
   data.extra = "dummy";
@@ -453,7 +437,6 @@ ${result.stderr}`);
   assert.match(payload.guidance, /--device-auth/);
   assert.match(payload.guidance, /XAI_API_KEY/);
 
-  // テキスト出力でも失敗として終了し、同じログイン案内を表示すること。
   const plain = companion(["setup"], { repo, env });
   assert.equal(plain.status, 1, plain.stderr);
   assert.match(plain.stdout, /grok login/);
@@ -508,7 +491,6 @@ test("setup does not ask for the plan usage or list models when not signed in", 
 
 test("setup reports an expired sign-in even though the session opens", () => {
   const { repo, env } = setupWorkspace({ signInExpired: true });
-  // 偽の API キーを外し、grok login のサインインとして動かす。
   delete env.XAI_API_KEY;
   const result = companion(["setup", "--json"], { repo, env });
   assert.equal(result.status, 1, result.stderr);
@@ -528,7 +510,6 @@ const authRetry = (attempt: number) => ({ sessionUpdate: "retry_state", type: "r
 for (const command of [["task", "--json", "inspect"], ["audit", "--json"], ["imagine", "--json", "a red cube"]]) {
   test(`${command[0]} stops with a sign-in message when Grok keeps retrying after 401`, () => {
     const { repo, env } = setupWorkspace({ replies: [{ xaiUpdates: [1, 2, 3, 4].map(authRetry), hold: true }] });
-    // 偽の API キーを外し、grok login のサインインとして動かす。
     delete env.XAI_API_KEY;
     const result = companion(command, { repo, env });
     assert.equal(result.status, 1, result.stderr);
@@ -564,7 +545,6 @@ ${result.stderr}`);
   assert.match(result.stdout, /\[high\] Unvalidated input \(auth\.js:2\)/);
   assert.match(result.stdout, /Parameterize the query\./);
 
-  // API キー認証時の既定は非推論モデルなので、明示的に差し替えていること。
   const state = fake.readState();
   assert.deepEqual(state.models, ["grok-4.7"]);
 });
@@ -584,7 +564,6 @@ test("review shows a localized target label while the prompt keeps the English l
 });
 
 test("review joins streamed thought chunks into readable sentences", () => {
-  // 思考ストリームは診断目的でパース失敗時にだけ描画されるので、失敗経路で確認する。
   const { repo, env } = setupWorkspace({
     replies: [
       { text: "not json at all", thoughts: ["Check", "ing ", "the ", "diff ", "care", "fully."] },
@@ -594,12 +573,10 @@ test("review joins streamed thought chunks into readable sentences", () => {
 
   const result = companion(["review", "--wait"], { repo, env });
   assert.match(result.stdout, /Checking the diff carefully\./);
-  // 断片が 1 行ずつに分解されていないこと。
   assert.doesNotMatch(result.stdout, /^- Check$/m);
 });
 
 test("review omits the thought stream when the structured result parsed", () => {
-  // 思考ストリームは応答言語指定が効かず英語のまま出るので、成功時は出さない。
   const { repo, env } = setupWorkspace({
     replies: [{ text: REVIEW_JSON, thoughts: ["Let me dig deeper into the diff."] }]
   });
@@ -638,21 +615,50 @@ test("review surfaces a parse failure when the repair round also fails", () => {
   assert.equal(result.status, 1);
   assert.match(result.stdout, /did not return valid structured JSON|unexpected review shape/i);
   assert.match(result.stdout, /Raw final message:/);
-  assert.match(result.stdout, /still not json/);
-  assert.doesNotMatch(result.stdout, /not json at all/);
+  assert.match(result.stdout, /not json at all/);
+  assert.doesNotMatch(result.stdout, /still not json/);
 });
 
-for (const replies of [[{ text: "" }], [{ text: "not json" }, { text: "" }]]) {
-  test(`review fails when ${replies.length === 1 ? "the initial" : "the repair"} response is empty`, () => {
-    const workspace = setupWorkspace({ replies });
+for (const [name, repair] of [["different text", "I already answered above."], ["an empty reply", ""]] as const) {
+  test(`review keeps the first answer when the repair returns ${name}`, () => {
+    const workspace = setupWorkspace({ replies: [{ text: "Finding: auth.js:1 leaks" }, { text: repair, stopReason: "max_tokens" }] });
     const result = companion(["review", "--json"], workspace);
     assert.equal(result.status, 1);
     const payload = JSON.parse(result.stdout);
-    assert.equal(payload.status, "completed");
-    assert.equal(payload.result, null);
-    assert.match(payload.parseError, /did not return a final structured message/i);
+    assert.equal(payload.reviewText, "Finding: auth.js:1 leaks");
+    assert.equal(payload.stopReason, "max_tokens");
+    assert.notEqual(payload.status, "completed");
   });
 }
+
+for (const repair of ["{}", "null", "42", "\"text\""]) {
+  test(`review keeps the first answer when the repair returns JSON without findings: ${repair}`, () => {
+    const workspace = setupWorkspace({ replies: [{ text: "Finding: auth.js:1 leaks" }, { text: repair }] });
+    const result = companion(["review", "--json"], workspace);
+    assert.equal(result.status, 1);
+    const payload = JSON.parse(result.stdout);
+    assert.equal(payload.reviewText, "Finding: auth.js:1 leaks");
+    assert.equal(payload.jsonRepaired, false);
+  });
+}
+
+for (const args of [["review"], ["audit"], ["task", "inspect"], ["task", "--write", "fix"], ["task", "--stop-gate", "check"]]) {
+  test(`${args.join(" ")} tells Grok not to read filtered files`, () => {
+    const workspace = setupWorkspace({});
+    companion(args, workspace);
+    assert.match(workspace.fake.readState().prompts[0], /Files with a git filter attached \(for example git-crypt\) can contain decrypted secrets, so do not read them\./);
+  });
+}
+
+test("review fails when the initial response is empty", () => {
+  const workspace = setupWorkspace({ replies: [{ text: "" }] });
+  const result = companion(["review", "--json"], workspace);
+  assert.equal(result.status, 1);
+  const payload = JSON.parse(result.stdout);
+  assert.equal(payload.status, "completed");
+  assert.equal(payload.result, null);
+  assert.match(payload.parseError, /did not return a final structured message/i);
+});
 
 for (const text of ["", " \n"]) {
   test(`task fails when the answer is ${text ? "blank" : "empty"}`, () => {
@@ -684,7 +690,7 @@ const INCOMPLETE_JSON = JSON.stringify({
 });
 
 for (const command of ["review", "audit"]) {
-  test(`${command} preserves the latest malformed repair and completion state`, () => {
+  test(`${command} keeps the first answer and the repair's completion state when the repair is malformed`, () => {
     const latestText = `${REVIEW_JSON}\n}`;
     const workspace = setupWorkspace({
       replies: [
@@ -697,7 +703,7 @@ for (const command of ["review", "audit"]) {
     const payload = JSON.parse(result.stdout);
     assert.equal(payload.status, "completed");
     assert.equal(payload.stopReason, "end_turn");
-    assert.equal(payload.reviewText, latestText);
+    assert.equal(payload.reviewText, "Starting the audit.");
     assert.ok(payload.parseError);
     assert.equal(payload.result, null);
     assert.equal(workspace.fake.readState().prompts.length, 2);
@@ -792,7 +798,6 @@ for (const invalidJson of ["null"]) {
   });
 }
 
-// 前景実行が終了したとき、子の fake agent が停止済みで、停止未確認の警告も出ていないこと。
 function assertForegroundAgentStopped(result, workspace) {
   assert.equal(result.error, undefined);
   assert.equal(result.signal, null);
@@ -802,7 +807,6 @@ function assertForegroundAgentStopped(result, workspace) {
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
 }
 
-// 旧 language-foreground.test（audit 入口・POSIX 限定）を統合し、両入口・全 OS で確かめる。
 for (const command of ["review", "audit"]) {
   test(`${command} does not expose an invalid partial approval as a structured result`, () => {
     const partial = JSON.stringify({ verdict: "approve", summary: "Partial review" });
@@ -815,7 +819,6 @@ for (const command of ["review", "audit"]) {
     assert.match(payload.parseError, /findings/i);
     assertForegroundAgentStopped(result, workspace);
 
-    // テキスト出力では未完了として部分応答をそのまま示す。
     const text = setupWorkspace({ replies: [{ text: partial, stopReason: "cancelled" }] });
     const rendered = companion([command], text);
     assert.equal(rendered.status, 1);
@@ -823,7 +826,6 @@ for (const command of ["review", "audit"]) {
     assert.ok(rendered.stdout.includes(partial));
     assertForegroundAgentStopped(rendered, text);
 
-    // 完了したターンでも、形の壊れた結果は公開せず原文を保持する。
     const raw = JSON.stringify({ verdict: "approve", summary: "Reviewed", findings: "invalid", next_steps: [] });
     const invalid = setupWorkspace({ replies: [{ text: raw }] });
     const invalidResult = companion([command, "--json"], invalid);
@@ -850,7 +852,7 @@ for (const text of ["", "partial review", APPROVE_JSON]) {
   });
 }
 
-test("review preserves an empty cancelled repair instead of the initial reply", () => {
+test("review keeps the initial reply and reports cancellation when the cancelled repair is empty", () => {
   const workspace = setupWorkspace({
     replies: [{ text: "Initial malformed reply" }, { text: "", stopReason: "cancelled" }]
   });
@@ -858,9 +860,8 @@ test("review preserves an empty cancelled repair instead of the initial reply", 
   assert.equal(result.status, 1);
   const payload = JSON.parse(result.stdout);
   assert.equal(payload.status, "cancelled");
-  assert.equal(payload.reviewText, "");
+  assert.equal(payload.reviewText, "Initial malformed reply");
   assert.equal(payload.result, null);
-  assert.doesNotMatch(payload.parseError, /Initial malformed reply/);
 });
 
 test("review denies write-capable shell commands but allows read-only ones", () => {
@@ -1096,8 +1097,6 @@ ${result.stderr}`);
   assert.match(prompt, /focus on auth/);
   assert.match(prompt, /Weight the user's focus area heavily[\s\S]*still report any other material issue/i);
   assert.match(prompt, /## Tracked Files/);
-  // setupWorkspace は auth.js を書き換えて working tree を汚しているが、
-  // 監査プロンプトにその差分が混入しないこと。
   assert.doesNotMatch(prompt, /Unstaged Diff/);
   assert.doesNotMatch(prompt, /export const a = 2;/);
 });
@@ -1149,7 +1148,6 @@ test("task accepts --wait as the foreground default", () => {
   assert.doesNotMatch(fake.readState().prompts[0], /--wait/);
 });
 
-// 失敗条件: --json なしの task が終了コード 1 でも、状態・停止理由・エラーを stderr に出さないこと。
 test("plain task explains why the turn is incomplete on stderr", () => {
   const cases = [
     { reply: { text: "partial notes", stopReason: "max_tokens" }, expect: [/status: truncated, stop reason: max_tokens/], absent: [/Grok error:/] },
@@ -1165,7 +1163,6 @@ test("plain task explains why the turn is incomplete on stderr", () => {
     for (const pattern of scenario.expect) assert.match(result.stderr, pattern);
     for (const pattern of scenario.absent) assert.doesNotMatch(result.stderr, pattern);
   }
-  // 拒否のみで状態が completed / end_turn のときは、矛盾する「完了しなかった」行を出さず、拒否件数だけを出す。
   const deniedDir = makeTempDir("grok-denied-write-");
   const denied = setupWorkspace({ replies: [{ requestClientFileWrite: { path: path.join(deniedDir, "forbidden"), content: "no" }, text: "answer" }] });
   addFixtureRoot(runtimeFixtures[runtimeFixtures.length - 1], deniedDir);
@@ -1179,7 +1176,6 @@ test("plain task explains why the turn is incomplete on stderr", () => {
   assert.equal(ok.stderr, "");
 });
 
-// 失敗条件: 単一引数の依頼文を第二のシェル解析で分割し、引用符・連続空白・改行を壊すこと。
 test("task preserves a single-argument prompt verbatim", () => {
   const { fake, repo, env } = setupWorkspace({ replies: [{ text: "done" }] });
   const prompt = 'Don\'t change the API; rename "foo"  to bar\n  keep indentation';
@@ -1188,9 +1184,6 @@ test("task preserves a single-argument prompt verbatim", () => {
   assert.ok(fake.readState().prompts[0].includes(prompt), "prompt text must reach Grok unchanged");
 });
 
-// 失敗条件: 既知オプションで始まらない `-` 始まりの依頼文（箇条書き、未知の語の後ろにある --write）を
-// 旧形式として再分割し、改行を潰したり --write を抽出して書込み権限で実行したりすること。
-// 先頭語が既知オプション（例: `--write fix`）の単一引数は旧ホスト互換として分割を維持する。
 for (const prompt of ["- [ ] fix \"a\"\n- [ ] keep  spacing", "--writer の意味を調べて --write"]) {
   test(`task keeps a dash-leading single prompt verbatim: ${JSON.stringify(prompt.slice(0, 8))}`, () => {
     const { fake, repo, env } = setupWorkspace({ replies: [{ text: "done" }] });
@@ -1201,15 +1194,12 @@ for (const prompt of ["- [ ] fix \"a\"\n- [ ] keep  spacing", "--writer の意�
   });
 }
 
-// 失敗条件: 未知オプションの後ろから既知フラグを取り出し、本文中の --write で書込みを許可すること。
 test("task treats an unknown option as the start of the prompt", () => {
   const { fake, repo, env } = setupWorkspace({ replies: [{ text: "done" }] });
   const result = companion(["task", "--unknown-flag", "--write", "--json", "inspect"], { repo, env });
   assert.equal(result.status, 0, result.stderr);
   const prompt = fake.readState().prompts[0];
   assert.match(prompt, /--unknown-flag --write --json inspect/);
-  // 本文中の --json で JSON 出力へ切り替わらず、テキストモードで最終メッセージだけを出すこと。
-  // JSON.parse の失敗だけを見ると空出力や別の異常でも通ってしまうため、出力内容を直接確かめる。
   assert.equal(result.stdout.trim(), "done", "--json inside the prompt must not switch output mode");
 });
 
@@ -1249,7 +1239,6 @@ for (const mode of ["split stdin", "empty stdin", "positional priority", "prompt
     try {
       if (mode === "split stdin") {
         const bytes = Buffer.from(piped, "utf8");
-        // 3-byte と 4-byte UTF-8 のそれぞれ途中で区切り、EOF より前には task を開始しない。
         const emoji = bytes.indexOf(Buffer.from("🌸"));
         await new Promise(resolve => setTimeout(resolve, 300));
         for (const chunk of [bytes.subarray(0, 1), bytes.subarray(1, emoji + 2), bytes.subarray(emoji + 2)]) {
@@ -1284,7 +1273,6 @@ for (const mode of ["split stdin", "empty stdin", "positional priority", "prompt
   });
 }
 
-// 失敗条件: 読み取り専用 task の案内が実際の許可判定とずれる、--write の task や依頼本文に案内が混ざる。
 test("read-only task appends inspection guidance that matches the shell allowlist", () => {
   const workspace = setupWorkspace({ replies: [{ text: "done" }] });
   const result = companion(["task", "--json", "inspect auth"], workspace);
@@ -1296,7 +1284,6 @@ test("read-only task appends inspection guidance that matches the shell allowlis
   assert.match(prompts[0], /first word of every segment must itself be an allowed command/);
   assert.match(prompts[0], /Subagent delegation is unavailable/);
   assert.match(prompts[0], /permission denial can terminate the entire Grok turn/);
-  // 案内が示す例と主張は、実際の判定で許可・拒否されること。
   const git = /Example: (git [^\n]*? --stat)\./.exec(prompts[0])?.[1];
   const history = /Example: (git [^\n]*? --oneline)\./.exec(prompts[0])?.[1];
   assert.ok(git && history, "git examples must be present");
@@ -1314,7 +1301,7 @@ test("task with --write sends the prompt without read-only guidance", () => {
   const workspace = setupWorkspace({ replies: [{ text: "done" }] });
   const result = companion(["task", "--write", "--json", "edit auth"], workspace);
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(workspace.fake.readState().prompts, ["edit auth"]);
+  assert.deepEqual(workspace.fake.readState().prompts, ["edit auth\n\n---\n\n- Files with a git filter attached (for example git-crypt) can contain decrypted secrets, so do not read them.\n"]);
 });
 
 test("task rejects an omitted rescue request before starting Grok", () => {
@@ -1349,8 +1336,6 @@ ${result.stderr}`);
 });
 
 test("read-only rescue permits built-in WebFetch but denies ambiguous or write-capable requests", { timeout: 45000 }, () => {
-  // 実障害と同じ ACP 要求を再生する。各 URL・引数の判定は tests/classify-tool-call.test.mts の単体テストが担い、
-  // ここは「許可の配線」と「拒否の配線」を 1 件ずつ確かめる。
   const url = "https://raw.githubusercontent.com/ip7z/7zip/26.03/C/LzmaEnc.c";
   const fetchCall = { title: `Fetch: ${url}`, kind: "fetch", rawInput: { variant: "WebFetch", url } };
   const cases = [
@@ -1373,7 +1358,6 @@ test("read-only rescue permits built-in WebFetch but denies ambiguous or write-c
   }
 });
 
-// 各パスの判定は tests/shell-allowlist.test.mts の単体テストが担う。ここは許可と拒否の配線を 1 件ずつ確かめる。
 test("read-only task confines Test-Path to its repository", () => {
   for (const scenario of ["inside", "outside"]) {
     const workspace = setupWorkspace({});

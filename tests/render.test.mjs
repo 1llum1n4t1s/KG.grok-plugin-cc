@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { renderCancel, renderJobStatus, renderStatus, renderStoredResult } from "../plugins/grok/scripts/lib/job-render.mjs";
 import { renderReviewResult, validateReviewResultShape } from "../plugins/grok/scripts/lib/render.mjs";
-// 見出しの文言検証が実行環境の言語に左右されないよう、表示言語を英語に固定する。
 process.env.GROK_PLUGIN_LANGUAGE = "en";
 function finding(overrides = {}) {
     return {
@@ -141,7 +141,6 @@ describe("validateReviewResultShape", () => {
             ["a fractional start", { line_start: 1.5, line_end: 2 }],
             ["a start that is a string", { line_start: "1", line_end: 2 }],
             ["a missing start", { line_start: undefined, line_end: 2 }],
-            ["an end before the start", { line_start: 5, line_end: 4 }],
             ["a fractional end", { line_start: 1, line_end: 2.5 }],
             ["an end that is a string", { line_start: 1, line_end: "2" }],
             ["a missing end", { line_start: 1, line_end: undefined }]
@@ -150,6 +149,12 @@ describe("validateReviewResultShape", () => {
                 assert.equal(validateReviewResultShape(result({ findings: [finding(overrides)] })), "Finding 1 has invalid line range.");
             });
         }
+    });
+    it("a reversed range of positive integers is accepted and swapped", () => {
+        const data = result({ findings: [finding({ line_start: 5, line_end: 4 })] });
+        assert.equal(validateReviewResultShape(data), null);
+        const rendered = renderReviewResult({ parsed: data, rawOutput: "", parseError: null }, { reviewLabel: "Review", targetLabel: "working tree diff" });
+        assert.match(rendered, /:4-5/);
     });
     describe("a finding's confidence", () => {
         for (const [name, confidence] of [
@@ -442,5 +447,27 @@ describe("renderReviewResult", () => {
             const output = renderReviewResult({ parsed: { verdict: "approve" }, reasoningSummary: ["from result"], parseError: null }, META);
             assert.match(output, /\n\nReasoning:\n- from result\n$/);
         });
+    });
+});
+describe("job status display", () => {
+    it("drops control characters and makes bidirectional characters visible", () => {
+        const dirty = "a\u001b[31mb\u0007c\u202Ed\u2066e\u200Ff\u061Cg";
+        const job = { id: "task-1", kind: "rescue", status: "failed", title: dirty, summary: dirty, errorMessage: `${dirty}!`, phase: dirty, elapsed: null, duration: null,
+            sessionId: dirty, resumeCommand: dirty, logFile: dirty, write: false, progress: [dirty] };
+        const running = { ...job, status: "running" };
+        for (const output of [
+            renderStatus({ reviewGateEnabled: null, reviewGateError: dirty, running: [running], latestFinished: job, recent: [job] }),
+            renderJobStatus(job), renderStoredResult(job, null), renderCancel({ job })
+        ]) {
+            assert.doesNotMatch(output, /[\u0000-\u0009\u000B-\u001F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/);
+            assert.match(output, /\\u202e/);
+        }
+    });
+});
+describe("raw Grok output in a code block", () => {
+    it("uses a fence longer than any backtick run in the output", () => {
+        const rawOutput = "before\n````\nafter";
+        const output = renderReviewResult({ parsed: null, rawOutput, parseError: "x" }, META);
+        assert.ok(output.includes(`\`\`\`\`\`text\n${rawOutput}\n\`\`\`\`\``), output);
     });
 });

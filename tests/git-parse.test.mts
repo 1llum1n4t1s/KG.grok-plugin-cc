@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   buildReplacementPatch, displayPath, escapeFormatControls, findBranchComparisonProblem, isSafeSnapshotPathList,
-  parseAttributeRecords, parseHeadRecords, parseIndexRecords, parseSnapshotConfig, toGitCleanForm
+  parseAttributeRecords, parseHeadRecords, parseIndexRecords, parseSnapshotConfig
 } from "../plugins/grok/scripts/lib/git-parse.mjs";
 
 const oid = "a".repeat(40);
@@ -107,36 +107,21 @@ describe("parseHeadRecords", () => {
 });
 
 describe("parseAttributeRecords", () => {
-  it("nothing set", () => assert.deepEqual(parseAttributeRecords([]), { ok: true, rawPaths: new Set() }));
-  it("text unset marks raw", () => assert.deepEqual(
-    parseAttributeRecords(["a.bin", "text", "unset"]), { ok: true, rawPaths: new Set(["a.bin"]) }));
-  it("crlf unset marks raw", () => assert.deepEqual(
-    parseAttributeRecords(["a.bin", "crlf", "unset"]), { ok: true, rawPaths: new Set(["a.bin"]) }));
-  it("unspecified conversion attribute", () => assert.deepEqual(
-    parseAttributeRecords(["a", "filter", "unspecified"]), { ok: true, rawPaths: new Set() }));
-  it("other attribute", () => assert.deepEqual(
-    parseAttributeRecords(["a", "linguist-generated", "set"]), { ok: true, rawPaths: new Set() }));
+  const none = { ok: true, lineEndings: new Map() };
+  it("nothing set", () => assert.deepEqual(parseAttributeRecords([]), none));
+  it("line ending attributes are collected per path", () => assert.deepEqual(
+    parseAttributeRecords(["a", "text", "auto", "a", "eol", "crlf", "b", "crlf", "unset"]),
+    { ok: true, lineEndings: new Map([["a", { text: "auto", eol: "crlf" }], ["b", { crlf: "unset" }]]) }));
+  it("unspecified conversion attribute", () => assert.deepEqual(parseAttributeRecords(["a", "filter", "unspecified"]), none));
+  it("other attribute", () => assert.deepEqual(parseAttributeRecords(["a", "linguist-generated", "set"]), none));
   it("filter set", () => assert.deepEqual(
     parseAttributeRecords(["a", "filter", "lfs"]), { ok: false, reason: "attributes_unsupported" }));
-  it("eol set", () => assert.deepEqual(
-    parseAttributeRecords(["a", "eol", "crlf"]), { ok: false, reason: "attributes_unsupported" }));
-  it("text set", () => assert.deepEqual(
-    parseAttributeRecords(["a", "text", "set"]), { ok: false, reason: "attributes_unsupported" }));
+  it("ident set", () => assert.deepEqual(
+    parseAttributeRecords(["a", "ident", "set"]), { ok: false, reason: "attributes_unsupported" }));
+  it("working-tree-encoding set", () => assert.deepEqual(
+    parseAttributeRecords(["a", "working-tree-encoding", "UTF-16"]), { ok: false, reason: "attributes_unsupported" }));
   it("incomplete triple", () => assert.deepEqual(
     parseAttributeRecords(["a", "text"]), { ok: false, reason: "attributes_invalid" }));
-});
-
-describe("toGitCleanForm", () => {
-  it("lf text is kept", () => assert.deepEqual(toGitCleanForm(bytes("a\nb\n"), bytes("a\n")), { ok: true, bytes: bytes("a\nb\n") }));
-  it("crlf becomes lf", () => assert.deepEqual(toGitCleanForm(bytes("a\r\nb\r\n"), bytes("a\n")), { ok: true, bytes: bytes("a\nb\n") }));
-  it("japanese crlf becomes lf", () => assert.deepEqual(toGitCleanForm(bytes("日本\r\n"), bytes("日本\n")), { ok: true, bytes: bytes("日本\n") }));
-  it("mixed line endings become lf", () => assert.deepEqual(toGitCleanForm(bytes("a\r\nb\n"), bytes("a\n")), { ok: true, bytes: bytes("a\nb\n") }));
-  it("bare carriage return", () => assert.deepEqual(toGitCleanForm(bytes("a\rb\n"), bytes("a\n")), { ok: false, reason: "bare_cr" }));
-  it("bare carriage return beside crlf", () => assert.deepEqual(toGitCleanForm(bytes("a\r\r\nb\r\n"), bytes("a\n")), { ok: false, reason: "bare_cr" }));
-  it("crlf already in the index", () => assert.deepEqual(toGitCleanForm(bytes("a\n"), bytes("a\r\n")), { ok: false, reason: "crlf_index" }));
-  it("binary worktree file", () => assert.deepEqual(toGitCleanForm(bytes("a\0b"), bytes("a\n")), { ok: false, reason: "binary_conversion" }));
-  it("binary indexed file", () => assert.deepEqual(toGitCleanForm(bytes("a\n"), bytes("a\0")), { ok: false, reason: "binary_conversion" }));
-  it("invalid utf-8", () => assert.deepEqual(toGitCleanForm(Buffer.from([0xff, 0x0a]), bytes("a\n")), { ok: false, reason: "binary_conversion" }));
 });
 
 describe("buildReplacementPatch", () => {

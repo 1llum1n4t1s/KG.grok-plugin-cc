@@ -7,7 +7,6 @@ import { makeTempDir, removeTempFixture } from "./helpers.mjs";
 const WINDOWS_ONLY = { skip: process.platform !== "win32" ? "installedRustToolchain は Windows 専用の選択処理（他の OS では最初の検査で拒否される）" : false };
 const X64 = "x86_64-pc-windows-gnullvm";
 const ARM64 = "aarch64-pc-windows-gnullvm";
-/** 環境変数を一時的に差し替える（undefined は削除）。同期処理の間だけ有効で、必ず元に戻す。 */
 function withEnvironment(overrides, run) {
     const saved = {};
     for (const [key, value] of Object.entries(overrides)) {
@@ -30,7 +29,6 @@ function withEnvironment(overrides, run) {
     }
 }
 const hostEnvironment = (architecture) => ({ PROCESSOR_ARCHITEW6432: architecture, PROCESSOR_ARCHITECTURE: architecture, CARGO: undefined });
-/** 偽の rustup ホームを作る。toolchains は host ごとに、標準ライブラリのあるターゲットを指定する。 */
 function rustupHome(t, toolchains = {}, version = rustToolchainVersion) {
     const home = makeTempDir("grok-rustup-");
     t.after(() => removeTempFixture(home, { recursive: true, force: true }));

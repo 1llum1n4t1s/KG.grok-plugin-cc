@@ -3,7 +3,6 @@ mod git_snapshot;
 #[cfg(windows)]
 mod windows_agent;
 
-// モジュールのエラーには外部入力が含まれ得るため、境界では固定の診断だけを出す。
 fn fail(stage: &str, code: i32) -> i32 {
     eprintln!("grok-windows-helper: {stage} failed ({code})");
     code
@@ -18,7 +17,6 @@ fn run() -> i32 {
     match mode.to_str() {
         Some("supervisor") if args.next().is_none() => {
             windows_agent::run_supervisor().unwrap_or_else(|error| {
-                // supervisor の診断は固定 stage のみで、bootstrap の値を含まない。
                 eprintln!("{error}");
                 1
             })

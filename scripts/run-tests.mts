@@ -11,7 +11,6 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const manifest = path.join(root, "plugins", "grok", "native", "Cargo.toml");
 let activeChild: ChildProcess | undefined;
 
-// 親への中断をビルド・テストにも伝え、子を残さない。
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => activeChild?.kill(signal));
 }
@@ -44,7 +43,6 @@ async function buildShim(): Promise<string | undefined> {
   if (!llvm) throw new Error(`Pinned llvm-mingw ${llvmMingwRelease} is not installed; run \`bun run setup:native\`.`);
   {
     let executable: string | undefined;
-    // shim は PATH を持たないテスト環境から起動されるため、libunwind.dll を要しないよう +crt-static で静的結合する。
     const cargoEnv = { ...gnullvmCargoEnvironment(directRustEnvironment(rustc), llvm, host.startsWith("aarch64") ? "aarch64" : "x86_64"),
       CARGO_ENCODED_RUSTFLAGS: crtStaticFlags.join("\x1f"), CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR || path.join(path.dirname(manifest), "target") };
     const child = spawn(cargo, ["build", "--locked", "--target", host, "--manifest-path", manifest,
@@ -76,7 +74,6 @@ async function buildShim(): Promise<string | undefined> {
     if (!executable || !path.isAbsolute(executable) || !fs.statSync(executable).isFile()) {
       throw new Error("Cargo did not report the grok-test-shim executable");
     }
-    // 旧シェル fixture の Job 境界検証はネイティブ実装のテストで維持する。
     const nativeTests = await wait(spawn(cargo, ["test", "--locked", "--target", host, "--manifest-path", manifest,
       "--bin", "grok-windows-helper"], {
       cwd: root, env: cargoEnv, stdio: "inherit", windowsHide: true
@@ -93,7 +90,6 @@ try {
     if (!shim) process.exit(process.exitCode ?? 1);
     env.GROK_TEST_SHIM = shim;
   }
-  // Windows のシェルに依存せず、従来の tests/*.test.mjs を展開する。
   const tests = fs.readdirSync(path.join(root, "tests"), { withFileTypes: true })
     .filter(entry => entry.isFile() && entry.name.endsWith(".test.mjs"))
     .map(entry => `./tests/${entry.name}`).sort();

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import vm from "node:vm";
 import { EventEmitter } from "node:events";
 import { Duplex, PassThrough } from "node:stream";
+import { withoutRepositoryVariables } from "../plugins/grok/scripts/lib/git-env.mjs";
 import { t } from "../plugins/grok/scripts/lib/i18n.mjs";
 
 const source = fs.readFileSync(new URL("../plugins/grok/scripts/lib/acp.mjs", import.meta.url), "utf8");
@@ -22,7 +23,7 @@ function fixture({ spawnFailure = false, remainingGroup = false, groupDenied = f
     stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), stdio: [null, null, null, lifeline],
     kill() { unexpectedSignals += 1; return true; }, unref() {} });
   child.on("close", () => { if (!remainingGroup) groupPresent = false; });
-  const context = vm.createContext({ POSIX_AGENT_SUPERVISOR: "/supervisor.mjs", BUN_CONFIG: "/bunfig.toml", t, process: { platform: "linux", execPath: "/bun", env: {}, kill(pid, signal) {
+  const context = vm.createContext({ POSIX_AGENT_SUPERVISOR: "/supervisor.mjs", BUN_CONFIG: "/bunfig.toml", t, withoutRepositoryVariables, process: { platform: "linux", execPath: "/bun", env: {}, kill(pid, signal) {
     if (pid !== -123 || signal !== 0) { unexpectedSignals += 1; return true; }
     queries += 1;
     if (groupDenied) throw Object.assign(Error("denied"), { code: "EPERM" });
@@ -72,7 +73,6 @@ test("POSIX observed exit forbids later signal even while final stdio is drainin
 
 test("POSIX reap callback window finishes before a queued stop timer", async () => {
   const f = fixture(); await f.client.initialize();
-  // libuvは複数childをreapした後にexit callbackを配送する。別childからcloseを呼ぶ。
   const other = new EventEmitter(); let closing;
   other.on("exit", () => { closing = f.client.close(); });
   other.emit("exit");

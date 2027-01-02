@@ -23,9 +23,7 @@ export function grokFixtureEnv(scriptPath, wrapperPath) {
         const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
         writeExecutable(wrapperPath, `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(scriptPath)} "$@"\n`);
     }
-    // 出力文言の検証が実行環境の言語に左右されないよう、表示言語は英語に固定する（言語別の検証は個別に上書きする）。
     const env = { ...process.env };
-    // 開発者のセッションや実際の記録を巻き込まないよう、ジョブの置き場はフィクスチャごとに分ける。
     for (const name of ["CLAUDE_PLUGIN_DATA", "PLUGIN_DATA", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "GROK_COMPANION_SESSION_ID", "GROK_COMPANION_TRANSCRIPT_PATH", "GROK_COMPANION_NO_RECORD", "CLAUDE_ENV_FILE"])
         delete env[name];
     return { ...env, GROK_COMPANION_PLUGIN_DATA: path.join(path.dirname(wrapperPath), "plugin-data"), GROK_PLUGIN_LANGUAGE: "en", GROK_BIN: bin, GROK_TEST_NODE: process.execPath, GROK_TEST_SCRIPT: scriptPath };
@@ -41,7 +39,6 @@ export function run(command, args, options = {}) {
         windowsHide: true
     });
 }
-/** OS ごとの経路を、どの OS のテストでも通す。戻す関数を返す。 */
 export function overridePlatform(platform) {
     const original = Object.getOwnPropertyDescriptor(process, "platform");
     Object.defineProperty(process, "platform", { ...original, value: platform });
@@ -54,7 +51,6 @@ export function initGitRepo(cwd) {
     run("git", ["config", "commit.gpgsign", "false"], { cwd });
     run("git", ["config", "tag.gpgsign", "false"], { cwd });
 }
-// 許可rootの境界とリンクを検査してから標準APIへ渡す。
 function assertCleanupPath(target, allowedRoot) {
     if (typeof target !== 'string' || !target || typeof allowedRoot !== 'string' || !allowedRoot || !path.isAbsolute(target) || !path.isAbsolute(allowedRoot))
         throw new Error('Cleanup paths must be absolute');
@@ -63,8 +59,6 @@ function assertCleanupPath(target, allowedRoot) {
     const relative = path.relative(root, resolved);
     if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative))
         throw new Error('Cleanup target is outside the allowed root');
-    // OS指定の一時rootは /var -> /private/var 等の正規aliasを含み得る。
-    // rootの実体を確認し、root配下だけは従来どおりリンクを拒否する。
     const canonicalRoot = fs.realpathSync(root);
     const rootStat = fs.lstatSync(canonicalRoot);
     if (rootStat.isSymbolicLink() || !rootStat.isDirectory())
@@ -101,12 +95,9 @@ function assertCleanupPath(target, allowedRoot) {
     return canonicalTarget;
 }
 export function removeTempFixture(target, options) {
-    // ローカル Windows 検証では親が専用一時領域を Prunlet で清掃する。
     if (process.platform === "win32" && process.env.GROK_TEST_DEFER_CLEANUP === "1")
         return;
     const resolved = assertCleanupPath(target, path.resolve(os.tmpdir()));
-    // Windows can keep a killed process's handles briefly; retry transient lock errors
-    // here because Bun's fs.rmSync does not guarantee Node's maxRetries behavior.
     for (let attempt = 0;; attempt += 1) {
         try {
             return fs.rmSync(resolved, options);

@@ -1,32 +1,23 @@
-// Windows 以外で、未コミットの変更（ステージ済み・未ステージ・未追跡）の差分を集める。Windows は git.mts が helper で集める。
-// gemini-plugin-cc の同じ処理から移植した。
-// git に作業ツリーを読ませると、リポジトリが指定した clean/process filter が動く。そのためファイルはここで読み、
-// リポジトリの外の一時 object 置き場へ filter なしで入れて、object 間の比較だけで差分を作る。
-// index を書くコマンドは post-index-change の hook を動かすので使わず、tree は mktree で作る。
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { resolveGitCommand, withoutIndex, withoutRepositoryVariables } from "./git-env.mjs";
 import { displayPath, escapeFormatControls, READ_ONLY_GIT_GLOBAL_ARGS } from "./git-parse.mjs";
 import { t } from "./i18n.mjs";
 import { formatCommandFailure, runCommand } from "./process.mjs";
 import { withoutOwnState } from "./state.mjs";
-// git の hook などから起動されたときに引き継ぐと、対象と別のリポジトリを読んでしまう。
-const REPOSITORY_VARIABLES = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX"];
 const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
-// これより大きい未追跡ファイルは載せない。
 const MAX_UNTRACKED_BYTES = 256 * 1024;
-// これより大きい追跡ファイルは、変わったかどうかだけを調べる。
 const MAX_TRACKED_BYTES = 32 * 1024 * 1024;
-// 一時置き場へ書く、変更後の内容の合計。
 const MAX_STORED_BYTES = 256 * 1024 * 1024;
 const MAX_LISTED_OMITTED = 100;
-// Windows のコマンドラインの上限（32767 文字）に収める。
 const MAX_PATHSPEC_LENGTH = 16000;
+const ATTRIBUTE_CHUNK_SIZE = 30000;
+const CONVERSION_ATTRIBUTES = ["filter", "working-tree-encoding", "text", "crlf", "eol", "ident"];
 const SYMLINK = "120000";
 const SUBMODULE = "160000";
-// 載せられなかった理由。英語は AI 向けの本文に使い、利用者向けには describeReason の訳を使う。
 const OMISSIONS = {
     "invalid-name": "the file name is not valid UTF-8",
     "not-regular": "not a regular file",
@@ -51,7 +42,14 @@ function describeReason(reason) {
         case "too-large": return t("review.omitted.too_large");
     }
 }
-/** 差分に載せられなかったファイルを、利用者へ知らせる行。 */
+export function formatNotShown(omitted) {
+    if (!omitted.length)
+        return [];
+    const lines = omitted.slice(0, MAX_LISTED_OMITTED).map((item) => `${displayPath(item.path)}: ${OMISSIONS[item.reason]}`);
+    if (omitted.length > lines.length)
+        lines.push(`[and ${omitted.length - lines.length} more]`);
+    return [section("Files Not Shown (possibly changed, contents not included)", lines.join("\n"))];
+}
 export function describeOmittedFiles(files, limit = 20) {
     if (!files.length)
         return [];
@@ -60,13 +58,12 @@ export function describeOmittedFiles(files, limit = 20) {
 }
 function runGit(cwd, args, options = {}) {
     const [command, ...rest] = args;
-    // .gitmodules の ignore = all などでサブモジュールの変更が一覧から消えると、対象外だと知らせられない。
-    const diffFlags = command === "diff" ? ["--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=none"] : [];
-    const env = { ...process.env, LC_ALL: "C" };
-    for (const name of REPOSITORY_VARIABLES)
-        delete env[name];
-    return runCommand("git", [...READ_ONLY_GIT_GLOBAL_ARGS, "-c", "core.quotePath=false", command, ...diffFlags, ...rest], {
-        cwd, input: options.input ?? "", maxBuffer: options.maxBuffer ?? MAX_OUTPUT_BYTES, env: { ...env, ...options.env }, shell: false
+    const diffFlags = command === "diff" ? ["--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=none", "-O/dev/null"]
+        : command === "log" ? ["-O/dev/null"] : [];
+    const unread = command === "diff" && !rest.includes("--cached") ? withoutIndex() : {};
+    const env = { ...withoutRepositoryVariables(process.env), LC_ALL: "C", ...unread, ...options.env };
+    return runCommand(resolveGitCommand(env), [...READ_ONLY_GIT_GLOBAL_ARGS, "-c", "core.quotePath=false", command, ...diffFlags, ...rest], {
+        cwd, input: options.input ?? "", maxBuffer: options.maxBuffer ?? MAX_OUTPUT_BYTES, env, shell: false
     });
 }
 function gitOutput(cwd, args, options = {}) {
@@ -78,7 +75,6 @@ function gitOutput(cwd, args, options = {}) {
     return result.stdout;
 }
 const tooLarge = () => new Error(t("err.review_incomplete", { reason: t("err.snapshot_inline_size") }));
-/** 差分の本文。バイナリの中身はモデルが読めず上限だけを使うので、変わったことだけを示す。 */
 function readDiff(root, args, maxBytes, env) {
     const diff = runGit(root, ["diff", "--submodule=short", ...args], { env, maxBuffer: maxBytes + 1 });
     if (diff.error?.code === "ENOBUFS" || Buffer.byteLength(diff.stdout) > maxBytes)
@@ -100,7 +96,6 @@ function lstat(file) {
         throw error;
     }
 }
-/** 種類を確かめた後にリンクや FIFO へ差し替えられても、先をたどったり待ち続けたりしない。 */
 function openRegular(file) {
     const descriptor = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
     if (fs.fstatSync(descriptor).isFile())
@@ -120,7 +115,6 @@ function readRegular(file) {
 const INVALID_NAME = { omit: "invalid-name" };
 const NOT_REGULAR = { omit: "not-regular" };
 const UNREADABLE = { omit: "unreadable" };
-/** index の項目。利用者が変更を無視するよう指定したもの（assume-unchanged・skip-worktree）は除く。 */
 function readIndex(root) {
     const entries = [];
     for (const record of gitOutput(root, ["ls-files", "-v", "--stage", "-z"]).split("\0").filter(Boolean)) {
@@ -134,15 +128,13 @@ function readIndex(root) {
     }
     return entries;
 }
-/** HEAD と index の差を「情報 → パス」で返す。--cached は object だけを比べ、作業ツリーを読まない。 */
 function readStaged(root, flags = []) {
-    const fields = gitOutput(root, ["diff", "--cached", "--raw", "--no-renames", "-z", ...flags]).split("\0");
+    const fields = gitOutput(root, ["diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "-z", ...flags]).split("\0");
     const records = new Map();
     for (let at = 0; at + 1 < fields.length; at += 2)
         records.set(fields[at + 1], fields[at]);
     return records;
 }
-/** git add -N だけをしたファイル。index には空のファイルとして入っているが、まだステージされていない。 */
 function readIntentToAdd(root, index, staged) {
     const empty = index.filter((entry) => entry.id === blobId(Buffer.alloc(0), entry.id.length));
     if (!empty.length)
@@ -162,16 +154,41 @@ function readSettings(root) {
         symlinks: symlinks === "" || enabled(symlinks)
     };
 }
-/** .gitattributes を読むだけで、filter は実行しない。 */
+export function attrTreeIsSet(result) {
+    if (result.error)
+        throw result.error;
+    if (result.signal || (result.status !== 0 && result.status !== 1)) {
+        throw new Error(formatCommandFailure(result));
+    }
+    return result.status === 0;
+}
 function readAttributes(root, names) {
     const attributes = new Map();
     if (!names.length)
         return attributes;
-    const fields = gitOutput(root, ["check-attr", "-z", "--stdin", "filter", "working-tree-encoding", "text", "crlf", "eol", "ident"], { input: `${names.join("\0")}\0` }).split("\0");
+    const chunks = Array.from({ length: Math.ceil(names.length / ATTRIBUTE_CHUNK_SIZE) }, (_, at) => names.slice(at * ATTRIBUTE_CHUNK_SIZE, (at + 1) * ATTRIBUTE_CHUNK_SIZE));
+    const check = (global, env) => chunks.flatMap((chunk) => gitOutput(root, [...global, "check-attr", "-z", "--stdin", ...CONVERSION_ATTRIBUTES], { env, input: `${chunk.join("\0")}\0` }).split("\0").slice(0, -1));
+    const fields = check([]);
     for (let at = 0; at + 2 < fields.length; at += 3) {
         const values = attributes.get(fields[at]) ?? {};
         values[fields[at + 1]] = fields[at + 2];
         attributes.set(fields[at], values);
+    }
+    const others = [];
+    if (attrTreeIsSet(runGit(root, ["config", "--get", "attr.tree"])))
+        others.push(check(["-c", "attr.tree="]));
+    const source = process.env.GIT_ATTR_SOURCE;
+    if (source !== undefined)
+        others.push(check([], { GIT_ATTR_SOURCE: source }));
+    for (const other of others) {
+        for (let at = 0; at + 2 < other.length; at += 3) {
+            const [name, attribute, value] = [other[at], other[at + 1], other[at + 2]];
+            const values = attributes.get(name);
+            const stronger = attribute === "filter" ? isSet(value) && (!isSet(values.filter) || values.filter === "lfs")
+                : (attribute === "working-tree-encoding" || attribute === "ident") && isSet(value) && !isSet(values[attribute]);
+            if (stronger)
+                values[attribute] = value;
+        }
     }
     return attributes;
 }
@@ -180,7 +197,6 @@ function blobHash(size, idLength) {
     return createHash(idLength === 64 ? "sha256" : "sha1").update(`blob ${size}\0`);
 }
 const blobId = (content, idLength) => blobHash(content.length, idLength).update(content).digest("hex");
-/** 大きなファイルを溜めないよう、少しずつ読む。 */
 function hashFile(file, hash) {
     const buffer = Buffer.allocUnsafe(256 * 1024);
     const descriptor = openRegular(file);
@@ -193,21 +209,18 @@ function hashFile(file, hash) {
     }
     return hash.digest("hex");
 }
-/** Git LFS の対象を commit したときに index へ入る、ポインターの ID。 */
 function lfsPointerId(file, size, idLength) {
     const content = hashFile(file, createHash("sha256"));
     return blobId(Buffer.from(`version https://git-lfs.github.com/spec/v1\noid sha256:${content}\nsize ${size}\n`), idLength);
 }
-/** git の convert.c の convert_is_binary と同じ判定。text は latin1 で読んだもの。 */
-function isBinaryForConversion(text) {
+export function isBinaryForConversion(text) {
     if (/\0|\r(?!\n)/.test(text))
         return true;
     const count = (pattern) => text.match(pattern)?.length ?? 0;
     const nonPrintable = count(/[\x01-\x07\x0b\x0e-\x1a\x1c-\x1f\x7f]/g) - (text.endsWith("\x1a") ? 1 : 0);
     return Math.floor((text.length - count(/[\x01-\x07\x0a\x0b\x0d-\x1a\x1c-\x1f\x7f]/g)) / 128) < nonPrintable;
 }
-/** 改行（CRLF → LF）を必ず変換するか、中身を見て決めるか、変換しないか。 */
-function lineEndingRule(attributes, settings) {
+export function lineEndingRule(attributes, settings) {
     const known = (value) => value !== undefined && ["set", "unset", "auto", "input"].includes(value);
     const value = [attributes.text, attributes.crlf].find(known);
     if (value === "unset")
@@ -218,11 +231,7 @@ function lineEndingRule(attributes, settings) {
         return "always";
     return settings.autocrlf ? "auto" : "never";
 }
-/**
- * git が commit するときの改行の変換と $Id$ の復元を再現する。
- * 自動判定では、すでに CRLF で登録されているファイルを git は変換しない。それを調べる必要があれば null を返す。
- */
-function toCommitted(content, old, attributes, settings, crlfInIndex) {
+export function toCommitted(content, old, attributes, settings, crlfInIndex) {
     let text = content.toString("latin1");
     const rule = lineEndingRule(attributes, settings);
     let keep = content;
@@ -236,7 +245,6 @@ function toCommitted(content, old, attributes, settings, crlfInIndex) {
     const committed = Buffer.from(text, "latin1");
     return keep || blobId(committed, old.id.length) === old.id ? committed : null;
 }
-/** index の内容が CRLF を含むテキストのファイル。ls-files --eol は filter を実行しない。 */
 function readCrlfInIndex(root, names) {
     const result = new Set();
     for (let at = 0; at < names.length;) {
@@ -252,10 +260,6 @@ function readCrlfInIndex(root, names) {
     }
     return result;
 }
-/**
- * 途中のフォルダーがリンクなどに置き換わっていれば、その場所を返す。リンクの先は、リポジトリの外のことがある。
- * Git for Windows はジャンクションを普通のフォルダーとして扱い、中のファイルを未追跡として挙げる。
- */
 function linkedParentFinder(root) {
     const known = new Map([[".", null]]);
     const find = (directory) => {
@@ -270,11 +274,9 @@ function linkedParentFinder(root) {
 }
 function inspectSubmodule(root, entry) {
     const directory = path.join(root, entry.path);
-    // 取得していないサブモジュールで git を動かすと、親リポジトリの HEAD が返る。
     const unchanged = lstat(directory)?.isDirectory() && (!lstat(path.join(directory, ".git")) || isCleanAt(directory, entry.id));
     return unchanged ? null : { omit: "submodule" };
 }
-/** commit が id で、未コミットの変更が無いと確かめられたか。中の filter と hook は動かさない。 */
 function isCleanAt(directory, id) {
     try {
         if (runGit(directory, ["rev-parse", "--verify", "--quiet", "HEAD"]).stdout.trim() !== id)
@@ -302,7 +304,6 @@ function inspectTracked(root, entry, hasRealParent, settings) {
     }
     if (!stats.isFile())
         return NOT_REGULAR;
-    // Windows などでリンクを作れないとき、git はリンク先を書いた通常のファイルを置く。
     const link = entry.mode === SYMLINK && !settings.symlinks;
     const mode = link ? SYMLINK : fileMode(stats, settings, entry.mode === SYMLINK ? "100644" : entry.mode);
     if (hashFile(file, blobHash(stats.size, entry.id.length)) === entry.id)
@@ -314,7 +315,6 @@ function inspectTracked(root, entry, hasRealParent, settings) {
 function inspectUntracked(root, name, settings) {
     const file = path.join(root, name);
     const stats = lstat(file);
-    // 一覧を取った後に消えたファイルは対象にしない。
     if (!stats)
         return name.includes("\uFFFD") ? INVALID_NAME : null;
     if (stats.isSymbolicLink())
@@ -323,7 +323,6 @@ function inspectUntracked(root, name, settings) {
         return { omit: "nested-repository" };
     if (!stats.isFile())
         return NOT_REGULAR;
-    // 大きなログやデータが 1 つあるだけで、全体のレビューができなくなるのを避ける。
     if (stats.size > MAX_UNTRACKED_BYTES)
         return { omit: "too-large" };
     return { pending: { path: name, old: null, mode: fileMode(stats, settings, "100644"), size: stats.size } };
@@ -337,12 +336,10 @@ function readLink(file) {
     const target = fs.readlinkSync(file);
     return Buffer.from(process.platform === "win32" ? target.replaceAll("\\", "/") : target);
 }
-/** git がコミットするときと同じ形にして index と比べる。index の改行を調べる必要があれば "undecided" を返す。 */
 function resolvePending(root, item, attributes, settings, crlfInIndex) {
     const { path: name, old, mode, size } = item;
     const file = path.join(root, name);
     const unchanged = () => mode === old.mode ? null : { change: { path: name, old, current: { mode } } };
-    // filter の対象は、暗号化して commit するファイルの平文のことがあるので、中身を送らない。
     if (isSet(attributes.filter)) {
         if (old && attributes.filter === "lfs" && lfsPointerId(file, size, old.id.length) === old.id)
             return unchanged();
@@ -357,7 +354,6 @@ function resolvePending(root, item, attributes, settings, crlfInIndex) {
         return "undecided";
     return old && blobId(content, old.id.length) === old.id ? unchanged() : { change: { path: name, old, current: { mode, content } } };
 }
-/** scratch の files に変更後の内容を 1 件ずつ書き、メモリーに溜めない。 */
 function collectChanges(root, scratch, index, untracked, maxBytes) {
     const settings = readSettings(root);
     const linkedParent = linkedParentFinder(root);
@@ -368,7 +364,6 @@ function collectChanges(root, scratch, index, untracked, maxBytes) {
     let stored = 0;
     let headers = 0;
     const addChange = ({ path: name, old, current }) => {
-        // 差分には変更ごとにパスが 2 回以上出る。必ず上限を超える件数なら、object を作る前にやめる。
         if ((headers += 2 * Buffer.byteLength(name)) > maxBytes)
             throw tooLarge();
         const content = current?.content;
@@ -419,7 +414,6 @@ function collectChanges(root, scratch, index, untracked, maxBytes) {
         resolve(item, crlf.has(item.path));
     return { changes, files, omitted: [...omitted].map(([name, reason]) => ({ path: name, reason })) };
 }
-/** 読めないファイルが 1 つあっても、ほかの変更はレビューする。 */
 function readable(inspect) {
     try {
         return inspect();
@@ -430,7 +424,6 @@ function readable(inspect) {
         return UNREADABLE;
     }
 }
-/** 一覧から tree を作る。深いフォルダーから順に、同じ深さをまとめて 1 回で作る。 */
 function writeTree(root, entries, env) {
     const directories = new Map([[".", []]]);
     const ensure = (directory) => {
@@ -443,10 +436,10 @@ function writeTree(root, entries, env) {
         return records;
     };
     for (const entry of entries)
-        ensure(path.posix.dirname(entry.path)).push(`${entry.mode} blob ${entry.id}\t${path.posix.basename(entry.path)}\0`);
+        ensure(path.posix.dirname(entry.path)).push(`${entry.mode} ${entry.mode === SUBMODULE ? "commit" : "blob"} ${entry.id}\t${path.posix.basename(entry.path)}\0`);
     const depth = (directory) => directory === "." ? 0 : directory.split("/").length;
     let id = "";
-    for (let level = Math.max(...[...directories.keys()].map(depth)); level >= 0; level -= 1) {
+    for (let level = [...directories.keys()].reduce((deepest, name) => Math.max(deepest, depth(name)), 0); level >= 0; level -= 1) {
         const names = [...directories.keys()].filter((name) => depth(name) === level);
         const input = names.map((name) => `${directories.get(name).join("")}\0`).join("");
         const ids = gitOutput(root, ["mktree", "-z", "--missing", "--batch"], { env, input }).trim().split(/\r?\n/);
@@ -458,23 +451,34 @@ function writeTree(root, entries, env) {
     }
     return id;
 }
-/** 変わったファイルだけの tree を、変更前と変更後で 1 つずつ一時置き場に作って比べる。 */
 function diffChanges(root, scratch, changes, files, maxBytes) {
     if (!changes.length)
         return "";
-    // 書くときに利用者の object 置き場を見せると、同じ内容の object の更新時刻が変わる。
     const env = { GIT_OBJECT_DIRECTORY: path.join(scratch, "objects") };
     const ids = files.length ? gitOutput(root, ["hash-object", "-w", "--no-filters", "--stdin-paths"], { env, input: `${files.join("\n")}\n` }).trim().split(/\r?\n/) : [];
     if (ids.length !== files.length)
         throw new Error("git hash-object returned an unexpected result.");
-    const before = writeTree(root, changes.flatMap((change) => change.old ?? []), env);
-    const after = writeTree(root, changes.flatMap(({ path: name, old, current }) => current ? { path: name, mode: current.mode, id: current.file === null ? old.id : ids[current.file] } : []), env);
+    const before = changes.flatMap((change) => change.old ?? []);
+    const after = changes.flatMap(({ path: name, old, current }) => current ? { path: name, mode: current.mode, id: current.file === null ? old.id : ids[current.file] } : []);
+    return diffEntries(root, scratch, before, after, maxBytes);
+}
+function diffStaged(root, scratch, staged, maxBytes) {
+    if (!staged.size)
+        return "";
+    const side = (modeAt, idAt) => [...staged].flatMap(([name, record]) => {
+        const fields = record.slice(1).split(" ");
+        return fields[modeAt] === "000000" ? [] : [{ path: name, mode: fields[modeAt], id: fields[idAt] }];
+    });
+    return diffEntries(root, scratch, side(0, 2), side(1, 3), maxBytes);
+}
+function diffEntries(root, scratch, old, current, maxBytes) {
+    const env = { GIT_OBJECT_DIRECTORY: path.join(scratch, "objects") };
+    const before = writeTree(root, old, env);
+    const after = writeTree(root, current, env);
     const objects = path.resolve(root, gitOutput(root, ["rev-parse", "--git-path", "objects"]).replace(/\r?\n$/, ""));
-    // 引用符で囲むと、区切り文字を含むパスも 1 つの項目として読まれる。
     const alternates = JSON.stringify(process.platform === "win32" ? objects.replaceAll("\\", "/") : objects);
     return readDiff(root, [before, after], maxBytes, { ...env, GIT_ALTERNATE_OBJECT_DIRECTORIES: alternates });
 }
-/** HEAD から index、index から作業ツリーの順に、未コミットの差分を集める。 */
 export function collectWorktreeReview(root, maxBytes) {
     const staged = readStaged(root);
     const index = readIndex(root);
@@ -489,21 +493,17 @@ export function collectWorktreeReview(root, maxBytes) {
             if (/^:(?:160000 \d{6}|\d{6} 160000) /.test(record) && !omitted.some((item) => item.path === name))
                 omitted.push({ path: name, reason: "submodule" });
         }
-        const notShown = omitted.slice(0, MAX_LISTED_OMITTED).map((item) => `${displayPath(item.path)}: ${OMISSIONS[item.reason]}`);
-        if (omitted.length > notShown.length)
-            notShown.push(`[and ${omitted.length - notShown.length} more]`);
         const added = changes.filter((change) => !change.old).map((change) => change.path);
         const context = escapeFormatControls([
-            section("Staged Diff", staged.size ? readDiff(root, ["--cached"], maxBytes) : ""),
+            section("Staged Diff", diffStaged(root, scratch, staged, maxBytes)),
             section("Unstaged Diff (untracked files appear as new files)", diffChanges(root, scratch, changes, files, maxBytes)),
             section("Untracked Files", added.map(displayPath).join("\n")),
-            ...(notShown.length ? [section("Files Not Shown (possibly changed, contents not included)", notShown.join("\n"))] : [])
+            ...formatNotShown(omitted)
         ].join("\n"));
         if (Buffer.byteLength(context) > maxBytes)
             throw tooLarge();
         return {
             context, omittedFiles: omitted,
-            // 変わったかどうかを確かめられないだけのファイルは、変更ありに数えない。
             state: { staged: [...staged.keys()], unstaged: changes.filter((change) => change.old).map((change) => change.path), untracked: added, isDirty: Boolean(staged.size || changes.length) }
         };
     }

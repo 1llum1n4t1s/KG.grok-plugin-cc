@@ -12,7 +12,6 @@ const ARM64 = "aarch64-pc-windows-gnullvm";
 
 type Environment = Record<string, string | undefined>;
 
-/** 環境変数を一時的に差し替える（undefined は削除）。同期処理の間だけ有効で、必ず元に戻す。 */
 function withEnvironment<T>(overrides: Environment, run: () => T): T {
   const saved: Environment = {};
   for (const [key, value] of Object.entries(overrides)) {
@@ -29,7 +28,6 @@ function withEnvironment<T>(overrides: Environment, run: () => T): T {
 
 const hostEnvironment = (architecture: string): Environment => ({ PROCESSOR_ARCHITEW6432: architecture, PROCESSOR_ARCHITECTURE: architecture, CARGO: undefined });
 
-/** 偽の rustup ホームを作る。toolchains は host ごとに、標準ライブラリのあるターゲットを指定する。 */
 function rustupHome(t: TestContext, toolchains: Record<string, string[]> = {}, version = rustToolchainVersion) {
   const home = makeTempDir("grok-rustup-");
   t.after(() => removeTempFixture(home, { recursive: true, force: true }));

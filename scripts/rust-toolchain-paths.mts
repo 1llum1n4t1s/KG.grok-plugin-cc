@@ -2,9 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-export const rustToolchainVersion = "1.100.1";
+export const rustToolchainVersion = "1.101.0";
 
-/** 配布 exe の再現生成に必須の host。host triple は Cargo の metadata に混ざるため固定する。 */
 export const canonicalNativeHost = "x86_64-pc-windows-gnullvm";
 
 function hostCandidates(): string[] {
@@ -19,7 +18,6 @@ function hostCandidates(): string[] {
   return hosts.map(host => `${host}-pc-windows-gnullvm`);
 }
 
-/** rustup/proxy を起動せず、導入済み固定 toolchain の実体だけを選ぶ。host 指定時はその toolchain だけを候補にする。 */
 export function installedRustToolchain(targets: readonly string[] = [], options: { host?: string } = {}) {
   if (process.platform !== "win32") throw new Error("Windows Rust toolchain selection requires Windows.");
   const home = process.env.RUSTUP_HOME || path.join(os.homedir(), ".rustup");
@@ -50,7 +48,6 @@ export function installedRustToolchain(targets: readonly string[] = [], options:
   throw new Error(`Installed Rust ${rustToolchainVersion} with required Windows standard libraries was not found, or CARGO does not match its real cargo.exe. Run rustup toolchain install explicitly and remove proxy overrides. ${missing.join("; ")}`);
 }
 
-/** Cargo の compiler/wrapper override 経由でも rustup proxy を呼ばない。 */
 export function directRustEnvironment(rustc: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
   const replaced = new Set(["rustc", "rustc_wrapper", "rustc_workspace_wrapper", "cargo_build_rustc",

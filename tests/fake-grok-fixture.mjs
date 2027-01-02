@@ -1,18 +1,3 @@
-/**
- * ACP を話す偽の `grok` を用意するテスト用フィクスチャ。
- *
- * 本家 codex-plugin-cc は fake-codex-fixture.mjs で Codex の app-server を
- * 模していた。こちらは `grok agent stdio` が話す ACP を模す。
- *
- * 偽 grok が対応するもの:
- *   - `grok --version` / `grok agent stdio --help`（可用性チェック用）
- *   - initialize / session/new / session/set_model / session/prompt
- *     / session/cancel
- *
- * 応答内容はシナリオファイル（JSON）で差し替える。1 回目と 2 回目の
- * session/prompt で違う返答をさせられるので、壊れた JSON を返してから
- * 訂正させる経路も試験できる。
- */
 import fs from "node:fs";
 import path from "node:path";
 import { grokFixtureEnv, makeTempDir, writeExecutable } from "./helpers.mjs";
@@ -321,12 +306,6 @@ rl.on("line", (line) => {
   handle(message);
 });
 `;
-/**
- * 偽 grok を一時ディレクトリへ設置し、テスト用の環境変数を返す。
- *
- * @param {object} scenario 応答シナリオ
- * @returns {{ env: NodeJS.ProcessEnv, binDir: string, readState: () => object }}
- */
 export function installFakeGrok(scenario = {}) {
     const binDir = makeTempDir("grok-fake-bin-");
     const scriptPath = path.join(binDir, "fake-grok.mjs");
@@ -335,7 +314,6 @@ export function installFakeGrok(scenario = {}) {
     writeExecutable(scriptPath, FAKE_GROK_SOURCE);
     fs.writeFileSync(scenarioPath, JSON.stringify(scenario, null, 2), "utf8");
     const env = grokFixtureEnv(scriptPath, path.join(binDir, "grok"));
-    // 開発者の環境に GROK_PLUGIN_MODEL があっても既定モデルの期待が崩れないよう外す。必要なテストは明示的に足す。
     delete env.GROK_PLUGIN_MODEL;
     return {
         binDir,
@@ -343,7 +321,6 @@ export function installFakeGrok(scenario = {}) {
             ...env,
             FAKE_GROK_SCENARIO: scenarioPath,
             FAKE_GROK_STATE: statePath,
-            // 実物の資格情報を巻き込まないよう明示的に差し替える。
             XAI_API_KEY: "fake-key-for-tests"
         },
         readState() {

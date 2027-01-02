@@ -3,7 +3,6 @@ import { describe, it } from "node:test";
 
 import { parseArgs, splitRawArgumentString } from "../plugins/grok/scripts/lib/args.mjs";
 
-// エラーメッセージの照合が実行環境の言語に左右されないよう、表示言語を英語に固定する。
 process.env.GROK_PLUGIN_LANGUAGE = "en";
 
 const CONFIG = {
@@ -13,6 +12,13 @@ const CONFIG = {
 };
 
 describe("parseArgs", () => {
+  it("refuses a following option or blank text as a value, but keeps the = form", () => {
+    for (const argv of [["--model", "--write", "fix"], ["-m", "--write"], ["--model", " "], ["--model= "]]) {
+      assert.throws(() => parseArgs(argv, CONFIG), /Missing value for/, argv.join(" "));
+    }
+    assert.deepStrictEqual(parseArgs(["--model=--x"], CONFIG), { options: { model: "--x" }, positionals: [] });
+  });
+
   describe("positionals", () => {
     it("an empty argument list", () => {
       assert.deepStrictEqual(parseArgs([], CONFIG), { options: {}, positionals: [] });
@@ -52,7 +58,7 @@ describe("parseArgs", () => {
     });
 
     it("a flag set to any other inline text", () => {
-      assert.deepStrictEqual(parseArgs(["--wait=no"], CONFIG).options, { wait: true });
+      assert.throws(() => parseArgs(["--wait=no"], CONFIG), /--wait/);
     });
 
     it("a flag given through a long alias", () => {
@@ -81,15 +87,15 @@ describe("parseArgs", () => {
     });
 
     it("an empty inline value", () => {
-      assert.deepStrictEqual(parseArgs(["--model="], CONFIG).options, { model: "" });
+      assert.throws(() => parseArgs(["--model="], CONFIG), /--model/);
     });
 
     it("an empty word as the value", () => {
-      assert.deepStrictEqual(parseArgs(["--model", ""], CONFIG).options, { model: "" });
+      assert.throws(() => parseArgs(["--model", ""], CONFIG), /--model/);
     });
 
     it("a value that looks like a flag", () => {
-      assert.deepStrictEqual(parseArgs(["--model", "--wait"], CONFIG), { options: { model: "--wait" }, positionals: [] });
+      assert.throws(() => parseArgs(["--model", "--wait"], CONFIG), /Missing value for --model/);
     });
 
     it("a negative number as the value", () => {
@@ -216,6 +222,25 @@ describe("parseArgs", () => {
 });
 
 describe("splitRawArgumentString", () => {
+  describe("leading UNC backslashes", () => {
+    it("are kept at the start of a word, after = and after an opening quote", () => {
+      const unc = String.raw`\\server\share`;
+      for (const [raw, expected] of [
+        [String.raw`--cwd=\\server\share`, [`--cwd=${unc}`]],
+        [String.raw`\\server\share x`, [unc, "x"]],
+        [String.raw`--cwd "\\server\share"`, ["--cwd", unc]],
+        [String.raw`--cwd='\\server\share'`, [`--cwd=${unc}`]]
+      ] as [string, string[]][]) assert.deepStrictEqual(splitRawArgumentString(raw), expected, raw);
+    });
+
+    it("other escapes are unchanged", () => {
+      assert.deepStrictEqual(splitRawArgumentString(String.raw`a\\b`), [String.raw`a\b`]);
+      assert.deepStrictEqual(splitRawArgumentString(String.raw`\\ x`), ["\\", "x"]);
+      assert.deepStrictEqual(splitRawArgumentString(String.raw`"\\"`), ["\\"]);
+      assert.deepStrictEqual(splitRawArgumentString(String.raw`\\\x`), [String.raw`\\x`]);
+    });
+  });
+
   describe("whitespace", () => {
     it("an empty string", () => {
       assert.deepStrictEqual(splitRawArgumentString(""), []);
@@ -263,12 +288,9 @@ describe("splitRawArgumentString", () => {
       assert.deepStrictEqual(splitRawArgumentString('"abc def'), ["abc def"]);
     });
 
-    it("an empty pair of quotes", () => {
-      assert.deepStrictEqual(splitRawArgumentString('--focus ""'), ["--focus"]);
-    });
-
-    it("an empty pair of quotes (bug: should stay as an empty argument)", { skip: "空の引用符 \"\" がトークンとして残らず消える（空引数を渡せない。意図は未確認）" }, () => {
+    it("an empty pair of quotes stays as an empty argument", () => {
       assert.deepStrictEqual(splitRawArgumentString('--focus ""'), ["--focus", ""]);
+      assert.deepStrictEqual(splitRawArgumentString("'' a"), ["", "a"]);
     });
   });
 
@@ -333,5 +355,19 @@ describe("parseArgs: optional values", () => {
 
   it("an empty inline value is an error, not a missing one", () => {
     assert.throws(() => parseArgs(["--resume=", "go"], resume), /--resume/);
+  });
+});
+
+describe("parseArgs: empty and non-boolean values", () => {
+  const config = { valueOptions: ["base"], listOptions: ["image"], booleanOptions: ["write"], aliasMap: { b: "base" } };
+  for (const argv of [["--base", ""], ["--base="], ["-b", ""], ["--image", ""], ["--image="]]) {
+    it(`${JSON.stringify(argv)} is a missing value`, () => assert.throws(() => parseArgs(argv, config), /--base|-b|--image/));
+  }
+  for (const value of ["no", "0", "", "TRUE"]) {
+    it(`--write=${value} is refused`, () => assert.throws(() => parseArgs([`--write=${value}`], config), /--write/));
+  }
+  it("true and false are accepted", () => {
+    assert.deepStrictEqual(parseArgs(["--write=true"], config).options, { write: true });
+    assert.deepStrictEqual(parseArgs(["--write=false"], config).options, { write: false });
   });
 });

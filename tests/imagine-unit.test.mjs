@@ -1,7 +1,3 @@
-/**
- * imagine の判定・解決・コピーを、子プロセスを起動せずプロセス内で確かめる。
- * 画像の受け入れ条件、画像モデルの優先順位、出力先の解決、コピーの途中失敗の扱いを表にする。
- */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -155,6 +151,37 @@ describe("with a workspace and a Grok home", () => {
     }
     const output = (fileName = null) => ({ directory: path.join(cwd, "out"), fileName });
     const listing = () => (fs.existsSync(path.join(cwd, "out")) ? fs.readdirSync(path.join(cwd, "out")).sort() : []);
+    describe("an output that appears just before it is created", () => {
+        function appearAt(t, name, create) {
+            const open = fs.openSync;
+            let done = false;
+            t.mock.method(fs, "openSync", (file, ...rest) => {
+                if (!done && path.basename(String(file)) === name && typeof rest[0] === "number") {
+                    done = true;
+                    create(String(file));
+                }
+                return open(file, ...rest);
+            });
+        }
+        it("takes the next number for an automatic name", (t) => {
+            appearAt(t, "1.jpg", (target) => fs.writeFileSync(target, "other"));
+            const { saved } = copySessionImages([sessionImage()], output(), cwd);
+            assert.equal(path.basename(saved[0].saved), "1-2.jpg");
+        });
+        it("reports an explicit name as existing", (t) => {
+            appearAt(t, "cube.jpg", (target) => fs.writeFileSync(target, "other"));
+            assert.throws(() => copySessionImages([sessionImage()], output("cube.jpg"), cwd), /already exists/);
+        });
+        it("reports a link as leaving the workspace", (t) => {
+            appearAt(t, "cube.jpg", (target) => fs.symlinkSync(home, target, "junction"));
+            try {
+                assert.throws(() => copySessionImages([sessionImage()], output("cube.jpg"), cwd), (error) => !/already exists/.test(error.message));
+            }
+            finally {
+                fs.unlinkSync(path.join(cwd, "out", "cube.jpg"));
+            }
+        });
+    });
     describe("isGrokSessionImage", () => {
         it("accepts a file under the session's images directory", () => {
             assert.equal(isGrokSessionImage(sessionImage(), env, "s1"), true);
@@ -207,7 +234,6 @@ describe("with a workspace and a Grok home", () => {
                 t.skip("symbolic links need privileges here");
                 return;
             }
-            // 後片付けはリンクを含むフォルダーを拒否するため、リンクは自分で外す。
             try {
                 assert.equal(isGrokSessionImage(link, env, "s1"), false);
             }
@@ -235,8 +261,6 @@ describe("with a workspace and a Grok home", () => {
         });
     });
     describe("resolveImagineOutput", () => {
-        // 実装（containWorkspacePath）と同じ native realpath で比べる。JS 版は Windows の 8.3 短縮名
-        // （CI の RUNNER~1 など）を展開しないため、展開済みの結果と食い違う。
         const real = (target) => fs.realpathSync.native(target).replace(/^\\\\\?\\/, "");
         it("defaults to the grok-imagine directory", () => {
             const result = resolveImagineOutput(cwd, undefined);
@@ -327,7 +351,6 @@ describe("with a workspace and a Grok home", () => {
             else
                 fs.chmodSync(locked, 0o555);
             try {
-                // 管理者の Git Bash から起動すると、バックアップ特権が引き継がれて拒否の設定が効かない。
                 let bypassed = true;
                 try {
                     fs.closeSync(fs.openSync(path.join(locked, "probe"), "wx"));
@@ -447,7 +470,6 @@ describe("with a workspace and a Grok home", () => {
                 t.skip("symbolic links need privileges here");
                 return;
             }
-            // 後片付けはリンクを含むフォルダーを拒否するため、リンクは自分で外す。
             try {
                 assert.throws(() => copySessionImages([sessionImage()], output("cube.jpg"), cwd));
                 assert.equal(fs.readFileSync(outside, "utf8"), "victim");

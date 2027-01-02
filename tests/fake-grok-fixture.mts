@@ -1,18 +1,3 @@
-/**
- * ACP を話す偽の `grok` を用意するテスト用フィクスチャ。
- *
- * 本家 codex-plugin-cc は fake-codex-fixture.mjs で Codex の app-server を
- * 模していた。こちらは `grok agent stdio` が話す ACP を模す。
- *
- * 偽 grok が対応するもの:
- *   - `grok --version` / `grok agent stdio --help`（可用性チェック用）
- *   - initialize / session/new / session/set_model / session/prompt
- *     / session/cancel
- *
- * 応答内容はシナリオファイル（JSON）で差し替える。1 回目と 2 回目の
- * session/prompt で違う返答をさせられるので、壊れた JSON を返してから
- * 訂正させる経路も試験できる。
- */
 import fs from "node:fs";
 import path from "node:path";
 
@@ -26,21 +11,14 @@ export interface FakeGrokScenario {
   defaultModel?: string;
   availableModels?: string[];
   configOptions?: Record<string, unknown>[];
-  /** set_config_option の応答に載せる切替え後の configOptions。キーは "<configId>=<value>"。 */
   configOptionsAfter?: Record<string, Record<string, unknown>[]>;
-  /** session/load をこのメッセージで失敗させる。推論深度の取得失敗がターンを止めないことの確認用。 */
   loadError?: string;
-  /** session/set_model 成功後の session/load が返す configOptions。未指定なら session/new と同じ。 */
   configOptionsAfterModel?: Record<string, unknown>[];
   setModelUnsupported?: boolean;
-  /** session/new が返すセッション ID。実物は UUID。 */
   sessionId?: string;
-  /** session/load の応答の前と、次のプロンプトの始めに、過去の発言として送る文章。後のほうは `_meta.isReplay` を付ける。 */
   replay?: string;
   holdPrompt?: boolean;
-  /** `grok models` に未認証と答えさせる。 */
   signInExpired?: boolean;
-  /** `grok usage` の応答。未指定なら実物の現状と同じく失敗させる。呼び出しは `<シナリオ>.usage` に記録する。 */
   usage?: { stdout?: string; status?: number };
   replies?: Record<string, unknown>[];
 }
@@ -351,12 +329,6 @@ rl.on("line", (line) => {
 });
 `;
 
-/**
- * 偽 grok を一時ディレクトリへ設置し、テスト用の環境変数を返す。
- *
- * @param {object} scenario 応答シナリオ
- * @returns {{ env: NodeJS.ProcessEnv, binDir: string, readState: () => object }}
- */
 export function installFakeGrok(scenario: FakeGrokScenario = {}) {
   const binDir = makeTempDir("grok-fake-bin-");
   const scriptPath = path.join(binDir, "fake-grok.mjs");
@@ -367,7 +339,6 @@ export function installFakeGrok(scenario: FakeGrokScenario = {}) {
   fs.writeFileSync(scenarioPath, JSON.stringify(scenario, null, 2), "utf8");
 
   const env = grokFixtureEnv(scriptPath, path.join(binDir, "grok"));
-  // 開発者の環境に GROK_PLUGIN_MODEL があっても既定モデルの期待が崩れないよう外す。必要なテストは明示的に足す。
   delete env.GROK_PLUGIN_MODEL;
 
   return {
@@ -376,7 +347,6 @@ export function installFakeGrok(scenario: FakeGrokScenario = {}) {
       ...env,
       FAKE_GROK_SCENARIO: scenarioPath,
       FAKE_GROK_STATE: statePath,
-      // 実物の資格情報を巻き込まないよう明示的に差し替える。
       XAI_API_KEY: "fake-key-for-tests"
     },
     readState() {

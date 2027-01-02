@@ -1,7 +1,3 @@
-/**
- * セッション開始・モデル切替・推論深度の反映を、偽の ACP クライアントでプロセス内から確かめる。
- * 偽クライアントは受けた request を公開配列に残し、応答は表で差し替える。
- */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
@@ -25,7 +21,6 @@ const NO_VERSIONED = ["grok-fake-nonreasoning", "grok-4.20-0309-reasoning"];
 type Request = { method: string; params: Record<string, unknown> };
 type Handler = (params: Record<string, unknown>) => unknown;
 
-/** method ごとの応答を表で渡す。無い method は method not found（rpcCode -32601）で失敗する。 */
 function fakeClient(handlers: Record<string, Handler | unknown> = {}) {
   const requests: Request[] = [];
   return {

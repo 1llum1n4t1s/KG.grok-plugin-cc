@@ -2,7 +2,6 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { runAndClose } from "../plugins/grok/scripts/lib/owned-client.mjs";
 process.env.GROK_PLUGIN_LANGUAGE = "en";
-/** close() が停止未確認を残すか・投げるかを表で選ぶ偽クライアント。 */
 function fakeClient({ unconfirmed = false, closeError = null } = {}) {
     const client = {
         closeStopUnconfirmed: false,

@@ -50,10 +50,8 @@ const PUBLIC_WORKFLOWS = [
     "video",
     "x"
 ];
-// 記録済みのジョブを扱うコマンド。利用者だけが呼び、companion の出力をそのまま見せる。
 const JOB_COMMANDS = ["cancel", "result", "status"];
 test("the plugin exposes exactly the supported commands", () => {
-    // 引き継ぐのは Claude Code の会話なので、transfer は Codex には出さない。
     assert.deepEqual(listCommands(), [...PUBLIC_WORKFLOWS, ...JOB_COMMANDS, "transfer"].sort());
 });
 test("job and transfer commands are user-only and run the companion directly", () => {
@@ -74,7 +72,6 @@ test("both hosts launch the companion only with Bun 1.5.0 or later", () => {
         assert.doesNotMatch(command, /\bnode [<"]/);
         const codex = read(`codex-skills/source-command-${name}/SKILL.md`);
         assert.match(codex, /shared runtime contract/i);
-        // Codex の x は起動コマンドを書かず、共通の実行契約だけを参照する。
         if (name !== "x")
             assert.match(codex, /`bun "--config=<plugin-root>\/config\/bunfig\.toml" --no-env-file <plugin-root>\/scripts\/grok-companion\.mjs /);
         assert.doesNotMatch(codex, /\bnode [<"]/);
@@ -89,7 +86,6 @@ test("both hosts launch the companion only with Bun 1.5.0 or later", () => {
 test("Codex exposes the same workflows as native skills", () => {
     const nativeSkillNames = [...PUBLIC_WORKFLOWS, ...JOB_COMMANDS].sort().map((name) => `source-command-${name}`);
     assert.equal(fs.existsSync(path.join(PLUGIN_ROOT, "skills")), false);
-    // grok-imagine-runtime is the only model-invoked Codex skill (see the imagine helper test).
     assert.deepEqual(listSkills("codex-skills"), ["grok-imagine-runtime", "grok-video-runtime", ...nativeSkillNames]);
     const runtime = read("references/codex-runtime.md");
     assert.match(runtime, /once with its own direct ACP connection/i);
@@ -102,10 +98,6 @@ test("Codex exposes the same workflows as native skills", () => {
         assert.match(source, /^---\r?\n/, `${name} is missing skill frontmatter`);
         assert.match(source, new RegExp(`^name: ${name}$`, "m"), `${name} has the wrong skill name`);
         assert.match(source, /^description: .+$/m, `${name} is missing a skill description`);
-        // Claude Code scans a plugin's default skills/ directory in addition to the manifest
-        // path, and ignores disable-model-invocation on plugin skills
-        // (anthropics/claude-code#22345). These files stay out of that scan. Codex still
-        // honors the flag, so automatic invocation stays off there while user selection works.
         assert.match(source, /^disable-model-invocation: true$/m, `${name} must stay user-invoked in Codex`);
         assert.match(source, /references\/codex-runtime\.md/, `${name} does not load the shared runtime contract`);
         if (name === "source-command-x")
@@ -123,7 +115,6 @@ test("Claude-only helpers stay outside Codex skill discovery", () => {
     const claudeManifest = JSON.parse(read(".claude-plugin/plugin.json"));
     assert.equal(claudeManifest.skills, "./claude-skills/");
     assert.deepEqual(listSkills("claude-skills"), helperNames);
-    // Codex has its own grok-imagine-runtime with Codex-specific instructions; the other helpers stay Claude-only.
     assert.ok(["grok-cli-runtime", "grok-prompting"].every((name) => !listSkills("codex-skills").includes(name)));
     for (const name of helperNames) {
         const source = read(`claude-skills/${name}/SKILL.md`);
@@ -150,7 +141,6 @@ test("Claude workflows return the foreground output rather than retrieving a job
 test("every command declares frontmatter and routes through a foreground workflow", () => {
     for (const name of listCommands()) {
         const source = read(`commands/${name}.md`);
-        // 改行は環境によって CRLF になるので、行末の \r を許容して照合する。
         assert.match(source, /^---\r?\n/, `${name} is missing frontmatter`);
         assert.match(source, /^description: .+$/m, `${name} is missing a description`);
         if (name === "x")
@@ -159,19 +149,15 @@ test("every command declares frontmatter and routes through a foreground workflo
             assert.match(source, /grok-companion\.mjs/, `${name} does not call the companion script`);
     }
 });
-// review / adversarial-review / audit の入口は同じ配線契約を持つ。audit だけは差分を無視することを明言する。
 for (const [name, workflow] of [["review", "review"], ["adversarial-review", "review"], ["audit", "audit"]]) {
     test(`${name} entrypoint wires to its own companion subcommand and lets the user choose the background`, () => {
         const source = read(`commands/${name}.md`);
-        // name は英小文字とハイフンだけなので RegExp へそのまま埋め込める。
         assert.match(source, new RegExp(`grok-companion\\.mjs> ${name} <safely-quoted-known-flag-argv> -- <safely-quoted-focus1argv>`));
         assert.match(source, new RegExp(`With \`--wait\`, do not ask. Run the ${workflow} in the foreground`));
         assert.match(source, new RegExp(`With \`--background\`, do not ask. Run the ${workflow} in the background`));
         assert.match(source, /AskUserQuestion` exactly once/);
         assert.match(source, /skill or the model started this command without either flag, do not ask/);
-        // 切り離すのは companion の役目で、二重に背景へ回さない。
         assert.match(source, /Do not also use `run_in_background`/);
-        // 監査は差分レビューではないことを利用者向けに明言していること。
         if (name === "audit")
             assert.match(source, /ignores the current git diff/i);
     });
@@ -187,21 +173,17 @@ test("review accepts focus text now that there is no built-in reviewer", () => {
     const review = read("commands/review.md");
     assert.match(review, /argument-hint:.*\[focus \.\.\.\]/);
     assert.match(review, /passed through as review focus/i);
-    // 本家 Codex 版にあった「focus text は使えない」制約が消えていること。
     assert.doesNotMatch(review, /does not support .*extra focus text/i);
 });
 test("responses follow the sender's language dynamically", () => {
-    // slash コマンド側: Claude が会話言語を --language で渡す指示があること。
     for (const name of ["review", "adversarial-review", "audit"]) {
         const source = read(`commands/${name}.md`);
         assert.match(source, /argument-hint:.*--language/, `${name} does not advertise --language`);
     }
-    // テンプレート側: 言語ルールの差し込み口があること。
     for (const name of ["review", "adversarial-review", "audit"]) {
         const template = read(`prompts/${name}.md`);
         assert.match(template, /\{\{RESPONSE_LANGUAGE_RULE\}\}/, `prompts/${name}.md is missing the language rule slot`);
     }
-    // rescue 経路: 依頼文を英訳せず元の言語のまま転送する指示があること。
     assert.match(read("agents/grok-rescue.md"), /preserving its language/i);
     assert.match(read("codex-skills/source-command-rescue/SKILL.md"), /preserve the task language/i);
 });
@@ -220,9 +202,7 @@ test("imagine copies images only and requires an explicit API billing opt-in", (
     for (const name of ["commands/imagine.md", "claude-skills/grok-imagine-runtime/SKILL.md", "codex-skills/grok-imagine-runtime/SKILL.md", "codex-skills/source-command-imagine/SKILL.md"]) {
         assert.match(read(name), /reference image[^.]*`--image <path>`/i, name);
     }
-    // The image model options are forwarded only when the user names a model, and the generation ID is never reused for edits.
     assert.match(claude, /argument-hint:.*--image-model <id>.*--image-edit-model <id>/);
-    // A caller may pass its own prompt file; the command forwards it and leaves the cleanup to the caller.
     assert.match(claude, /argument-hint:.*--prompt-file <path>/);
     assert.match(claude, /already contain `--prompt-file <path>`[\s\S]*do not delete it/i);
     assert.match(claude, /only when the user or the calling skill specifies an image model[\s\S]*never reuse the generation ID for edits/i);
@@ -235,7 +215,6 @@ test("Claude task commands advertise --prompt-file and leave a caller's file in 
     const rescue = read("commands/rescue.md");
     assert.match(rescue, /^argument-hint:.*--write.*--model <model>.*--effort low\|medium\|high.*--prompt-file <path>/m);
     assert.match(rescue, /already contain `--prompt-file <path>`[\s\S]*forward the path as given[\s\S]*do not delete it/i);
-    // Forwarding the file alone would drop the X search instructions, so its text goes into the composed request.
     const x = read("commands/x.md");
     assert.match(x, /^argument-hint:.*--prompt-file <path>/m);
     assert.match(x, /already contain `--prompt-file <path>`[\s\S]*instead of forwarding the file alone[\s\S]*do not change or delete that file/i);
@@ -273,7 +252,6 @@ test("the Codex imagine helper is model-invoked and keeps the command contract",
     assert.match(helper, /^---\r?\n/);
     assert.match(helper, /^name: grok-imagine-runtime$/m);
     assert.match(helper, /^description: .+$/m);
-    // Unlike source-command-*, Codex must be able to call this from another workflow.
     assert.doesNotMatch(helper, /disable-model-invocation|user-invocable/);
     assert.match(helper, /\(\.\.\/\.\.\/references\/codex-runtime\.md\)/);
     assert.ok(fs.existsSync(path.join(PLUGIN_ROOT, "references", "codex-runtime.md")));
@@ -294,7 +272,6 @@ test("Claude task entries return stderr diagnostics such as the unapplied effort
     for (const file of ["commands/rescue.md", "agents/grok-rescue.md", "claude-skills/grok-cli-runtime/SKILL.md"]) {
         assert.match(read(file), /diagnostic lines from stderr/i, `${file} must return stderr diagnostics`);
     }
-    // Codex は常に --json で呼ぶため stderr の通知は対象外。
     assert.match(read("codex-skills/source-command-rescue/SKILL.md"), /grok-companion\.mjs task --json/);
 });
 test("rescue forwards one concrete task and grants write access only on request", () => {
@@ -302,7 +279,6 @@ test("rescue forwards one concrete task and grants write access only on request"
     assert.match(rescue, /require a concrete task/i);
     assert.match(rescue, /grok-companion\.mjs" task` once in the foreground/i);
     assert.match(rescue, /use --write for requested edits; omit it for read-only work/i);
-    // Codex 実行契約と同じく、複数行の依頼は --prompt-file で渡す（AGENTS.md）。
     for (const entry of [rescue, read("claude-skills/grok-cli-runtime/SKILL.md"), read("commands/x.md")]) {
         assert.match(entry, /options before the task, then `--`/i);
         assert.match(entry, /multiline text.*--prompt-file/i);
@@ -328,13 +304,9 @@ test("hooks start only the bundled scripts, with the plugin's own Bun configurat
         assert.ok(command.includes(`/${script}.mjs"`), command);
         assert.ok(fs.existsSync(path.join(PLUGIN_ROOT, "scripts", `${script}.mjs`)));
     }
-    // Codex は指定が無いと hooks/hooks.json を読む。Claude Code 用の hook が動かないよう、空の登録を指す。
     const codex = JSON.parse(read(".codex-plugin/plugin.json"));
     assert.deepEqual(JSON.parse(read(codex.hooks)).hooks, {});
 });
-// コミュニティマーケットプレイスに出す以上、掲載カードに出る情報は
-// 欠けたままリリースしたくない。bump-version は version しか触らないので、
-// 他のフィールドが落ちても気づけるようにここで固定する。
 test("all manifests carry the metadata a marketplace listing needs", () => {
     const plugin = JSON.parse(read(".claude-plugin/plugin.json"));
     const codexPlugin = JSON.parse(read(".codex-plugin/plugin.json"));
@@ -352,14 +324,9 @@ test("all manifests carry the metadata a marketplace listing needs", () => {
         assert.ok(Array.isArray(manifest.keywords) && manifest.keywords.length > 0);
         assert.ok(manifest.description);
     }
-    // 宣言したライセンスが実際のライセンスと食い違わないこと。
     assert.equal(pkg.license, plugin.license);
     assert.ok(fs.existsSync(path.join(ROOT, "LICENSE")));
-    // owner はマーケットプレイスの必須フィールド。
     assert.ok(marketplace.owner?.name);
-    // 表示名は Anthropic のプラグインディレクトリへ申請した名前と一致させる。
-    // 技術名 `grok` は xAI のブランドそのものなので、掲載カードでは
-    // 第三者クライアントと分かる名前を出す。
     assert.equal(entry.displayName, "Grok Build Companion");
     assert.equal(codexPlugin.interface.displayName, entry.displayName);
     assert.equal(codexPlugin.interface.developerName, "Kagayoi");
@@ -367,7 +334,6 @@ test("all manifests carry the metadata a marketplace listing needs", () => {
 });
 test("the marketplace name does not collide with the reserved Anthropic names", () => {
     const marketplace = JSON.parse(fs.readFileSync(path.join(ROOT, ".claude-plugin", "marketplace.json"), "utf8"));
-    // https://code.claude.com/docs/en/plugin-marketplaces の予約名一覧。
     const reserved = new Set([
         "claude-code-marketplace",
         "claude-code-plugins",
@@ -387,7 +353,6 @@ test("the marketplace name does not collide with the reserved Anthropic names", 
         "healthcare"
     ]);
     assert.equal(reserved.has(marketplace.name), false);
-    // 公式を騙る形の名前もブロックされる。
     assert.doesNotMatch(marketplace.name, /^(official|anthropic)-/);
     assert.match(marketplace.name, /^[a-z0-9]+(-[a-z0-9]+)*$/, "marketplace name must be kebab-case");
     assert.match(marketplace.plugins[0].name, /^[a-z0-9]+(-[a-z0-9]+)*$/, "plugin name must be kebab-case");
@@ -398,7 +363,6 @@ test("the NOTICE records the upstream attribution and the modifications", () => 
     assert.match(notice, /openai\/codex-plugin-cc/);
     assert.match(notice, /Apache License, Version 2\.0/);
     assert.match(notice, /Summary of modifications/);
-    // プラグイン側にも同じ NOTICE が同梱されていること。
     assert.equal(notice, read("NOTICE"));
 });
 test("the README documents every exposed command", () => {
@@ -409,8 +373,6 @@ test("the README documents every exposed command", () => {
             assert.match(text, new RegExp(`/grok:${name}`), `${file} does not document /grok:${name}`);
         }
     }
-    // 上流のクレジットは残す必要があるので Codex への言及自体は禁じない。
-    // 禁じるのは、この plugin では動かない `/codex:` コマンドの案内。
     assert.doesNotMatch(readme, /\/codex:/);
     assert.match(readme, /openai\/codex-plugin-cc/, "README should credit the upstream project");
     assert.match(readme, /Claude Code or Codex/);

@@ -1,15 +1,16 @@
 import type { SpawnSyncOptionsWithStringEncoding } from "node:child_process";
 export interface ProcessOptions extends Omit<SpawnSyncOptionsWithStringEncoding, "encoding"> {
+  encoding?: BufferEncoding;
   onProcessLookupDiagnostic?: (record: unknown) => void;
   runCommandImpl?: typeof runCommand;
 }
 import childProcess from "node:child_process";
 import fs from "node:fs";
+import path from "node:path";
 import process from "node:process";
 import { performance } from "node:perf_hooks";
 import { windowsHelperPath } from "./windows-helper.mjs";
 
-// supervisor と同じ 10 秒を上限とする。
 const PROCESS_LOOKUP_TIMEOUT_MS = 10000;
 const WINDOWS_START_KEY_PREFIX = "win32-filetime:";
 
@@ -24,10 +25,8 @@ function reportProcessLookupFailure(options, lookup, startedAt, begin, timeoutMs
     status: Number.isInteger(result?.status) ? result.status : null, signal, errorCode,
     lastPhase: result ? "helper-returned" : "helper-not-returned"
   };
-  // 診断用の保存失敗で、同一性の判定や停止の結果を変えない。
-  try { options.onProcessLookupDiagnostic?.(record); } catch { /* stderr への診断は続ける。 */ }
-  // Stream.write の非同期 EPIPE で終了しないよう、閉じた stderr もここで同期的に捕捉する。
-  try { fs.writeSync(process.stderr.fd, `[grok] Process lookup diagnostic ${JSON.stringify(record)}\n`); } catch { /* 診断は補助情報。 */ }
+  try { options.onProcessLookupDiagnostic?.(record); } catch { }
+  try { fs.writeSync(process.stderr.fd, `[grok] Process lookup diagnostic ${JSON.stringify(record)}\n`); } catch { }
 }
 
 function runProcessLookup(run, args, options: ProcessOptions, lookup = {}) {
@@ -47,14 +46,6 @@ function runProcessLookup(run, args, options: ProcessOptions, lookup = {}) {
   return result;
 }
 
-/**
- * shell 経由で渡す 1 語をエスケープする。
- *
- * すでに丸ごと二重引用符で囲まれている値はそのまま返す（利用者が囲んだ
- * GROK_BIN を二重に囲まないため）。
- * バックスラッシュは触らない。cmd.exe はこれをエスケープ文字として扱わず、
- * `"C:\\Users\\..."` へ変換すると Windows のパスが壊れる。
- */
 export function quoteShellArgument(value) {
   const text = String(value ?? "");
   if (text && !/[\s"'`$&|<>^()]/.test(text)) {
@@ -66,14 +57,26 @@ export function quoteShellArgument(value) {
   return `"${text.replace(/"/g, '\\"')}"`;
 }
 
-/**
- * 実行ファイルと引数を、shell に渡せる 1 本のコマンド文字列へ畳む。
- *
- * `shell` を有効にしたまま渡した引数配列は、クォートされずに連結される。
- * shell 経由のときは自前でクォートして連結し、引数配列は空のまま spawn する。
- */
 export function buildShellCommand(command: string, args: string[] = []) {
-  return [quoteShellArgument(command), ...args.map((arg) => quoteShellArgument(arg))].join(" ");
+  const quoted = quoteShellArgument(command);
+  const head = quoted === command && /[,;=]/.test(quoted) ? `"${quoted}"` : quoted;
+  return [head, ...args.map((arg) => quoteShellArgument(arg))].join(" ");
+}
+
+export function resolveWindowsCommandOnPath(name: string, env: NodeJS.ProcessEnv, extensions: string[]): string | null {
+  const key = Object.keys(env).sort().find((candidate) => candidate.toUpperCase() === "PATH");
+  for (const entry of String((key && env[key]) || "").split(";")) {
+    const directory = entry.trim().replace(/^"(.*)"$/, "$1");
+    if (!/^(?:[a-z]:[\\/]|[\\/]{2})/i.test(directory)) continue;
+    for (const extension of extensions) {
+      const file = path.win32.join(directory, name + extension);
+      try {
+        if (fs.statSync(file).isFile()) return file;
+      } catch {
+      }
+    }
+  }
+  return null;
 }
 
 export function runCommand(command: string, args: string[] = [], options: ProcessOptions = {}) {
@@ -82,7 +85,7 @@ export function runCommand(command: string, args: string[] = [], options: Proces
   const result = childProcess.spawnSync(useShell ? buildShellCommand(command, args) : command, useShell ? [] : args, {
     cwd: options.cwd,
     env: options.env,
-    encoding: "utf8",
+    encoding: options.encoding ?? "utf8",
     input: options.input,
     maxBuffer: options.maxBuffer,
     timeout: options.timeout,
@@ -103,14 +106,14 @@ export function runCommand(command: string, args: string[] = [], options: Proces
 }
 
 export function binaryAvailable(command, versionArgs = ["--version"], options: ProcessOptions = {}) {
-  const result = runCommand(command, versionArgs, options);
+  const direct = process.platform === "win32" && path.win32.isAbsolute(command) && /\.exe$/i.test(command);
+  const result = runCommand(command, versionArgs, direct ? { ...options, shell: false } : options);
   if (result.error && (result.error as NodeJS.ErrnoException).code === "ENOENT") {
     return { available: false, detail: "not found" };
   }
   if (result.error) {
     return { available: false, detail: result.error.message };
   }
-  // シグナル終了は status が null で 0 に丸められるため、成功と扱わないよう先に見る。
   if (result.signal) {
     return { available: false, detail: `signal ${result.signal}` };
   }
@@ -121,12 +124,10 @@ export function binaryAvailable(command, versionArgs = ["--version"], options: P
   return { available: true, detail: result.stdout.trim() || result.stderr.trim() || "ok" };
 }
 
-/** PID の再利用を見分けるため、OS が持つプロセス開始識別子を読む。 */
 export function getProcessSnapshot(pid, options: ProcessOptions = {}) {
   if (!Number.isInteger(pid) || pid <= 0) return null;
   const run = options.runCommandImpl ?? runCommand;
   try {
-    // ハンドルを出力完了まで保持し、PID の再利用で開始時刻の所有者が変わるのを防ぐ。
     const result = runProcessLookup(run, ["identity", String(pid)], options, { lookup: "snapshot", targetPid: pid });
     if (!result || result.error || result.signal || result.status !== 0) return null;
     const identity = /^([1-9][0-9]{0,18})(?:\r?\n)?$/.exec(result.stdout);

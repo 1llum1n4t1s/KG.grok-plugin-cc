@@ -6,7 +6,6 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 const root = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const sourceDirectories = ["plugins/grok/scripts", "scripts", "tests"];
-// Git の改行変換を許容し、生成内容そのものを比較する。
 function readNormalized(file) {
     return fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n");
 }
@@ -22,11 +21,9 @@ export function compareGeneratedFiles(repositoryRoot, outputRoot, emittedFiles) 
     }
     return differences;
 }
-/** `tsc --listEmittedFiles` の出力から、生成された各ファイルの絶対パスを取り出す。 */
 export function parseEmittedFiles(output) {
     return output.split(/\r?\n/).filter(line => line.startsWith("TSFILE: ")).map(line => line.slice(8));
 }
-/** 対応する .mts が無いのに残っている .mjs（削除漏れの生成物）を、リポジトリルートからの相対パスで返す。 */
 export function findOrphanedGeneratedFiles(repositoryRoot, directories) {
     const orphans = [];
     for (const directory of directories) {

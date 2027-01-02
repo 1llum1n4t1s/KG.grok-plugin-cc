@@ -1,5 +1,3 @@
-// Claude Code の会話の記録から、利用者と Claude の文章だけを取り出す。
-// Grok には会話を取り込む機能が無いので、取り出した文章を 1 回の依頼として新しいセッションへ渡す。
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,16 +5,12 @@ import process from "node:process";
 
 import { t } from "./i18n.mjs";
 
-/** SessionStart の hook が渡す、今の会話の記録の場所。 */
 export const TRANSCRIPT_PATH_ENV = "GROK_COMPANION_TRANSCRIPT_PATH";
-/** 渡す文章の上限（文字数）。超えるときは新しいほうを残す。 */
 export const MAX_TRANSCRIPT_LENGTH = 120000;
 const MAX_TRANSCRIPT_BYTES = 256 * 1024 * 1024;
-// 利用者が書いた文章ではなく、Claude Code が利用者の発言の形で差し込むもの。
-const INJECTED = /^<(?:command-(?:name|message|args)|local-command-[a-z]+|bash-(?:input|stdout|stderr)|task-notification|user-prompt-submit-hook|side-sessions-event|ci-monitor-event)\b/;
-// 利用者の発言に添えられるもの。その部分だけを除く。
-const ATTACHED = /<(system-reminder|artifact-view-context|ide_selection|ide_opened_file)\b[^>]*>[\s\S]*?<\/\1>/g;
-// 利用者が始めた発言。ほかは、通知や自動の継続など Claude Code が始めたもの。
+const INJECTED = /^(?:<(?:command-(?:name|message|args)|local-command-[a-z]+|bash-(?:input|stdout|stderr)|task-notification|user-prompt-submit-hook|side-sessions-event|ci-monitor-event)\b|\[Request interrupted by user(?: for tool use)?\]$)/;
+const PART_TAG = /<(\/?)(system-reminder|artifact-view-context|side-sessions-event|ci-monitor-event|ide_selection|ide_opened_file)(?=[\s>])(?:[^<>"]|"[^"]*")*>/g;
+const FENCE_LINE = /^[ \t]*(`{3,}|~{3,})([^\n]*)/gm;
 const USER_TURNS = new Set([undefined, null, "human", "sdk"]);
 
 export interface TranscriptMessage {
@@ -24,7 +18,6 @@ export interface TranscriptMessage {
   text: string;
 }
 
-/** ~/.claude/projects の中にある記録だけを受け取る。リンクは実体の場所で確かめる。 */
 export function resolveClaudeTranscript(cwd: string, source: string | undefined, env: NodeJS.ProcessEnv = process.env, home = os.homedir()): string {
   const requested = source ?? env[TRANSCRIPT_PATH_ENV];
   if (!requested) throw new Error(t("err.transfer_source_unknown"));
@@ -41,7 +34,6 @@ export function resolveClaudeTranscript(cwd: string, source: string | undefined,
   try {
     relative = path.relative(fs.realpathSync.native(projects), resolved);
   } catch {
-    // projects が無ければ、その中の記録ではない。
   }
   if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
     throw new Error(t("err.transfer_outside", { directory: projects, path: resolved }));
@@ -52,33 +44,141 @@ export function resolveClaudeTranscript(cwd: string, source: string | undefined,
   return resolved;
 }
 
-const visibleText = (text: unknown) => typeof text === "string" ? text.replace(ATTACHED, "").trim() : "";
-
-function messageText(entry): string {
-  const content = entry.message?.content;
-  const blocks = typeof content === "string" ? [content] : Array.isArray(content) ? content.filter((block) => block?.type === "text").map((block) => block.text) : [];
-  return blocks.map(visibleText).filter((text) => text && !(entry.type === "user" && INJECTED.test(text))).join("\n\n");
+interface PartTag {
+  start: number;
+  end: number;
+  name: string;
+  closing: boolean;
+  leading: boolean;
+  paired?: boolean;
+  closedAt?: number;
 }
 
-/** 差し込まれた文、サブエージェント、要約、エラーの行を除く。 */
+function partTags(raw: string): PartTag[] {
+  const tags: PartTag[] = [];
+  let lastClosingEnd = -1;
+  for (const match of raw.matchAll(PART_TAG)) {
+    const start = match.index;
+    const end = start + match[0].length;
+    const closing = match[1] === "/";
+    if (raw[start - 1] === "`" && (!closing || raw[end] === "`")) continue;
+    let before = start;
+    while (raw[before - 1] === " " || raw[before - 1] === "\t") before -= 1;
+    tags.push({ start, end, name: match[2], closing, leading: before === 0 || raw[before - 1] === "\n" || before === lastClosingEnd });
+    if (closing) lastClosingEnd = end;
+  }
+  const open = new Map<string, PartTag[]>();
+  for (const tag of tags) {
+    const stack = open.get(tag.name) ?? [];
+    open.set(tag.name, stack);
+    if (tag.closing) {
+      const opening = stack.pop();
+      if (opening) opening.closedAt = tag.end;
+    } else if (tag.leading || stack.length) {
+      tag.paired = true;
+      stack.push(tag);
+    }
+  }
+  const following = new Map<string, PartTag>();
+  for (const tag of [...tags].reverse()) {
+    if (tag.closing || tag.leading) following.set(tag.name, tag);
+    else if (!tag.paired) {
+      const next = following.get(tag.name);
+      if (next?.closing) tag.closedAt = next.end;
+    }
+  }
+  return tags.filter((tag) => !tag.closing);
+}
+
+function codeBlocks(raw: string, openings: PartTag[]): { start: number; closedAt: number }[] {
+  const blocks = openings.filter((tag) => tag.leading && tag.closedAt !== undefined);
+  let next = 0;
+  let hiddenUntil = 0;
+  const lines = [...raw.matchAll(FENCE_LINE)].map((match) => {
+    const start = match.index;
+    while (next < blocks.length && blocks[next].start < start) hiddenUntil = Math.max(hiddenUntil, blocks[next++].closedAt!);
+    return { start, end: start + match[0].length, mark: match[1], info: match[2], hidden: start < hiddenUntil };
+  });
+  const closers: Record<string, typeof lines> = { "`": [], "~": [] };
+  const found: { start: number; closedAt: number }[] = [];
+  for (const line of lines.reverse()) {
+    const stack = closers[line.mark[0]];
+    if (raw[line.end] === "\n" && !(line.mark[0] === "`" && line.info.includes("`"))) {
+      let index = stack.length - 1;
+      while (index >= 0 && stack[index].mark.length < line.mark.length) index -= 1;
+      const closer = stack[index];
+      if (closer) found.push({ start: line.start, closedAt: closer.end });
+    }
+    if (line.hidden || line.info.trim()) continue;
+    while (stack.length && stack.at(-1)!.mark.length <= line.mark.length) stack.pop();
+    stack.push(line);
+  }
+  return found.reverse();
+}
+
+function withoutInjectedParts(raw: string): { text: string; ambiguous: boolean } {
+  const openings = partTags(raw);
+  const parts = [...codeBlocks(raw, openings).map((block) => ({ ...block, tag: undefined })), ...openings.map((tag) => ({ start: tag.start, closedAt: tag.closedAt, tag }))];
+  let text = "";
+  let position = 0;
+  let ambiguous = false;
+  for (const { start, closedAt, tag } of parts.sort((a, b) => a.start - b.start)) {
+    if (start < position) continue;
+    if (tag && closedAt === undefined && !tag.leading && tag.name !== "system-reminder") continue;
+    text += raw.slice(position, tag ? start : closedAt);
+    ambiguous ||= Boolean(tag) && (!tag!.leading || closedAt === undefined);
+    position = closedAt ?? raw.length;
+  }
+  return { text: (text + raw.slice(position)).trim(), ambiguous };
+}
+
+function typedText(raw: string, skipped: SkippedParts): string {
+  const { text, ambiguous } = withoutInjectedParts(raw);
+  const injected = INJECTED.test(text);
+  const name = injected ? /<command-name>\s*([\s\S]*?)\s*<\/command-name>/.exec(text)?.[1] : undefined;
+  const args = injected ? /<command-args>([\s\S]*?)<\/command-args>/.exec(text)?.[1]?.trim() : undefined;
+  const tag = injected ? /^<([\w-]+)/.exec(text)?.[1] : undefined;
+  if (ambiguous || (tag && !(name && args) && !text.includes(`</${tag}>`))) skipped.unclosedInjections += 1;
+  if (!injected) return text;
+  return name && args ? `${name} ${args}` : "";
+}
+
+function messageText(entry, skipped: SkippedParts): string {
+  const content = entry.message?.content;
+  const blocks = typeof content === "string" ? [content] : Array.isArray(content) ? content.filter((block) => block?.type === "text" && typeof block.text === "string").map((block) => block.text) : [];
+  return blocks.map((block) => entry.type === "user" ? typedText(block, skipped) : block.trim()).filter(Boolean).join("\n\n");
+}
+
 function isConversation(entry): boolean {
   if (!entry || (entry.type !== "user" && entry.type !== "assistant")) return false;
-  if (entry.isMeta || entry.isSidechain || entry.isCompactSummary || entry.isVisibleInTranscriptOnly || entry.isApiErrorMessage) return false;
+  if (entry.isMeta || entry.isSidechain || entry.isCompactSummary || entry.isVisibleInTranscriptOnly || entry.isApiErrorMessage || entry.message?.model === "<synthetic>") return false;
   return entry.type === "assistant" || ((!entry.origin || entry.origin.kind === "human") && USER_TURNS.has(entry.turnOrigin));
 }
 
-/** 記録の並びのまま返す。壊れた行は飛ばす。 */
-export function readTranscriptMessages(jsonl: string): TranscriptMessage[] {
+function hasAttachment(entry): boolean {
+  const content = entry.message?.content;
+  return Array.isArray(content) && content.some((block) => block?.type && !["text", "tool_use", "tool_result", "thinking", "redacted_thinking"].includes(block.type));
+}
+
+export interface SkippedParts {
+  brokenLines: number;
+  nonTextMessages: number;
+  unclosedInjections: number;
+}
+
+export function readTranscriptMessages(jsonl: string, skipped: SkippedParts = { brokenLines: 0, nonTextMessages: 0, unclosedInjections: 0 }): TranscriptMessage[] {
   const messages: TranscriptMessage[] = [];
   const seen = new Set<string>();
   for (const line of jsonl.split("\n")) {
     let entry;
-    try { entry = JSON.parse(line); } catch { continue; }
+    try { entry = JSON.parse(line); } catch { if (line.trim()) skipped.brokenLines += 1; continue; }
     if (!isConversation(entry) || (entry.uuid && seen.has(entry.uuid))) continue;
     if (entry.uuid) seen.add(entry.uuid);
-    const text = messageText(entry);
-    if (!text) continue;
-    // 1 回の回答は、ブロックごとの行に分かれて記録される。
+    const text = messageText(entry, skipped);
+    if (!text) {
+      if (hasAttachment(entry)) skipped.nonTextMessages += 1;
+      continue;
+    }
     const last = messages.at(-1);
     if (last && last.role === entry.type) last.text += `\n\n${text}`;
     else messages.push({ role: entry.type, text });
@@ -86,7 +186,6 @@ export function readTranscriptMessages(jsonl: string): TranscriptMessage[] {
   return messages;
 }
 
-/** 新しいほうから上限まで残す。最新の 1 件だけで超えるときは、その末尾を残す。 */
 export function fitTranscript(messages: TranscriptMessage[], limit = MAX_TRANSCRIPT_LENGTH): { text: string; included: number; omitted: number; truncated: boolean } {
   const parts: string[] = [];
   let length = 0;

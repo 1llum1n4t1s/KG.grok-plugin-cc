@@ -1,12 +1,13 @@
-// status・result・cancel の表示。id・種類・状態・段階の名前は --json と同じ識別子なので訳さない。
 import fs from "node:fs";
 import { gateLabel } from "./companion-logic.mjs";
+import { escapeFormatControls } from "./git-parse.mjs";
 import { t } from "./i18n.mjs";
 import { isActive, jobFile } from "./state.mjs";
 import { resumeCommand } from "./transfer.mjs";
 const MAX_PROGRESS_LINES = 4;
 const MAX_LOG_TAIL_BYTES = 16 * 1024;
 const kindLabel = (job) => job.kind === "task" ? "rescue" : job.kind;
+const plain = (text) => escapeFormatControls(text.replace(/[\x00-\x1f\x7f-\x9f]+/g, " "));
 function formatElapsed(from, to) {
     const seconds = Math.round(((to ? Date.parse(to) : Date.now()) - Date.parse(from ?? "")) / 1000);
     if (!Number.isFinite(seconds) || seconds < 0)
@@ -15,7 +16,6 @@ function formatElapsed(from, to) {
     const first = parts.findIndex((value) => value > 0);
     return first < 0 ? "0s" : parts.map((value, index) => `${value}${"hms"[index]}`).slice(first).join(" ");
 }
-/** 進捗の末尾。大きなログ全体は読まない。 */
 function readProgress(file) {
     let descriptor;
     try {
@@ -39,7 +39,6 @@ function readProgress(file) {
         fs.closeSync(descriptor);
     }
 }
-/** --json と表示に使う、記録に計算した項目を足したもの。プロセスの識別に使う値は出さない。 */
 export function describeJob(store, job) {
     const { processKey: _processKey, agent: _agent, ...rest } = job;
     const logFile = jobFile(store, job.id, "log");
@@ -71,11 +70,11 @@ function jobLines(job, hints = false) {
     ].filter((line) => Boolean(line));
     if (job.progress.length)
         lines.push(t("job.progress"), ...job.progress.map((line) => `  ${line}`));
-    return lines.map((line, index) => index ? `  ${line.replace(/\r?\n/g, " ")}` : line);
+    return lines.map((line, index) => index ? `  ${plain(line)}` : plain(line));
 }
-const cell = (value) => (value ?? "").replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
-export function renderStatus({ reviewGateEnabled, running, latestFinished, recent }) {
-    const lines = [`# ${t("job.status_title")}`, "", gateLabel(reviewGateEnabled), ""];
+const cell = (value) => plain(value ?? "").replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
+export function renderStatus({ reviewGateEnabled, reviewGateError, running, latestFinished, recent }) {
+    const lines = [`# ${t("job.status_title")}`, "", plain(gateLabel(reviewGateEnabled, reviewGateError)), ""];
     if (running.length) {
         lines.push(t("job.active_heading"), t("job.table_header"), "| --- | --- | --- | --- | --- | --- | --- | --- |");
         for (const job of running) {
@@ -99,16 +98,15 @@ export function renderJobStatus(job, waitTimedOut = false) {
 }
 export function renderStoredResult(job, stored) {
     const reference = job.sessionId ? ["", t("job.session", { value: job.sessionId }), t("job.resume", { value: job.resumeCommand })] : [];
-    // 途中で終わったものを完了した回答と取り違えないよう、状態を先に示す。
     const heading = job.status === "completed" ? [] : [...jobLines(job), ""];
     if (stored?.rendered.trim())
         return [...heading, stored.rendered.trimEnd(), ...(job.status === "completed" ? reference : [])].join("\n");
-    return [`# ${job.title}`, "", ...jobLines(job), "", t("job.no_result")].join("\n");
+    return [`# ${plain(job.title)}`, "", ...jobLines(job), "", t("job.no_result")].join("\n");
 }
 export function renderCancel({ job }) {
     return [
-        `# ${t("job.cancel_title")}`, "", t("job.cancelled", { id: job.id }), "", `- ${job.title}`,
-        ...(job.summary ? [`- ${t("job.summary", { value: job.summary })}`] : []),
+        `# ${t("job.cancel_title")}`, "", t("job.cancelled", { id: job.id }), "", `- ${plain(job.title)}`,
+        ...(job.summary ? [`- ${plain(t("job.summary", { value: job.summary }))}`] : []),
         ...(job.stopUnconfirmed ? [`- ${t("diag.stop_unconfirmed")}`] : [])
     ].join("\n");
 }

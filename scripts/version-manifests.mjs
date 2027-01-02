@@ -166,7 +166,6 @@ export function bumpVersion(root, version) {
     }
     return changedFiles;
 }
-/** コマンドを実行し、標準出力へ出す 1 件のメッセージを返す。失敗は例外で伝える。 */
 export function runBumpVersion(argv) {
     const options = parseArgs(argv);
     if (options.help) {

@@ -7,7 +7,6 @@ process.env.GROK_PLUGIN_LANGUAGE = "en";
 
 type Uncertain = Error & { turnStopUnconfirmed?: boolean };
 
-/** close() が停止未確認を残すか・投げるかを表で選ぶ偽クライアント。 */
 function fakeClient({ unconfirmed = false, closeError = null as Error | null } = {}) {
   const client = {
     closeStopUnconfirmed: false,

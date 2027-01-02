@@ -1,8 +1,7 @@
-// 1 回の実行（レビュー・task・引き継ぎ）を、表示用の本文・--json の値・標準エラーの行にまとめる。
-// 前景と背景の companion が同じ処理を使う。表示と記録は呼び出し側が行う。
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildReviewPrompt, displayTargetLabel, emptyAnswerDiagnostic, errorDiagnostic, resolveModel, reviewKind, turnDiagnosticLines, turnIncomplete } from "./companion-logic.mjs";
+import { assertNoFilterTraces, filterRefusal } from "./filter-traces.mjs";
 import { collectReviewContext, resolveReviewTarget } from "./git.mjs";
 import { parseStructuredOutput, readOutputSchema, runGrokReview, runGrokTurn } from "./grok.mjs";
 import { t } from "./i18n.mjs";
@@ -11,17 +10,23 @@ import { describeOmittedFiles } from "./worktree.mjs";
 export const pluginRoot = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
 export async function executeReview(request, onProgress) {
     const { command, focus } = request;
+    assertNoFilterTraces(request.cwd);
     const target = resolveReviewTarget(request.cwd, { base: request.base, scope: request.scope });
     if (request.omittedFiles)
         target.omittedFiles = request.omittedFiles;
     const context = collectReviewContext(request.cwd, target);
-    // プロンプトは AI 向け（英語固定）、reviewLabel は利用者向けの見出し（表示言語）。
     const reviewLabel = t(reviewKind(command).labelKey);
     const prompt = buildReviewPrompt(pluginRoot, command, { focus, language: request.language, target, context });
+    assertNoFilterTraces(request.cwd);
     const result = await runGrokReview(context.repoRoot, { instructions: prompt, model: resolveModel(request.model), effort: request.effort, onProgress, outputSchema: readOutputSchema(path.join(pluginRoot, "schemas", "review-output.schema.json")) });
     const parsed = parseStructuredOutput(result.reviewText, { status: result.status, stopReason: result.stopReason, error: result.error?.message ?? null, failureMessage: result.error?.message ?? result.stderr });
     if (!parsed.parseError)
         parsed.parseError = validateReviewResultShape(parsed.parsed);
+    if (!parsed.parseError)
+        for (const finding of parsed.parsed.findings) {
+            if (finding.line_end < finding.line_start)
+                [finding.line_start, finding.line_end] = [finding.line_end, finding.line_start];
+        }
     parsed.permissionDenials = result.permissionDenials;
     const incomplete = Boolean(parsed.parseError || turnIncomplete(result) || parsed.parsed?.verdict === "incomplete");
     if (incomplete && parsed.parsed && !parsed.parseError)
@@ -41,6 +46,9 @@ export async function executeReview(request, onProgress) {
     };
 }
 export async function executeTask(request, onProgress) {
+    const refused = request.stopGate ? filterRefusal(request.cwd) : null;
+    if (refused)
+        return { exitStatus: 1, payload: { status: "failed", refused }, rendered: refused, notes: [], sessionId: null, summary: refused, errorMessage: refused, stopUnconfirmed: false };
     const { messageAfterTools, ...result } = await runGrokTurn(request.cwd, {
         prompt: request.prompt, model: resolveModel(request.model), effort: request.effort, readOnly: !request.write, resumeSessionId: request.resumeSessionId, onProgress
     });

@@ -128,7 +128,6 @@ for (const mode of ["parent", "supervisor"]) {
             throw originalFailure;
         }
         finally {
-            // PID を使った終了操作はしない。fixture 自身の marker / 12秒期限で復旧する。
             try {
                 fs.writeFileSync(path.join(directory, "stop"), "stop");
                 if (parent.exitCode === null && parent.signalCode === null)

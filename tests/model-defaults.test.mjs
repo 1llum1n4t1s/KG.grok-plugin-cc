@@ -1,8 +1,3 @@
-/**
- * 既定モデルと既定の推論深度が、実際の ACP 接続（偽の Grok）を通して反映されることを確かめる。
- * 選択規則そのものの表は session-config.test.mts にあり、ここは配線（共通ランタイム→クライアント→RPC
- * のエラー符号）だけを覆う。明示指定は文字どおり尊重されること。
- */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { runGrokReview, runGrokTurn } from "../plugins/grok/scripts/lib/grok.mjs";
@@ -49,12 +44,6 @@ async function runTurn(t, scenario, options = {}) {
     return { result, state: fake.readState() };
 }
 describe("default model and effort through a real ACP connection", () => {
-    it("default model is the fast variant and effort defaults to high", async (t) => {
-        const { result, state } = await runTurn(t, { availableModels: WITH_FAST, configOptions: [effortOption(["xhigh", "high", "low"])] });
-        assert.deepEqual(state.models, [FAST]);
-        assert.deepEqual(state.configs, [{ configId: "reasoning_effort", value: "high" }]);
-        assert.equal(result.model, FAST);
-    });
     it("an explicit grok-4.6 is kept even when a fast variant exists", async (t) => {
         const { result, state } = await runTurn(t, { availableModels: WITH_FAST }, { model: "grok-4.6" });
         assert.deepEqual(state.models, ["grok-4.6"]);
@@ -66,7 +55,6 @@ describe("default model and effort through a real ACP connection", () => {
         assert.equal(result.model, "grok-4.6");
     });
     it("method not found from set_model falls back to set_config_option and judges effort on its answer", async (t) => {
-        // 切替え前の項目には high が無く、切替え後の応答にだけ high がある。
         const before = [modelOption(["grok-fake-nonreasoning", FAST]), effortOption(["medium", "low"])];
         const after = [modelOption(["grok-fake-nonreasoning", FAST]), effortOption(["xhigh", "high", "medium", "low"])];
         const { state } = await runTurn(t, {
@@ -82,7 +70,6 @@ describe("default model and effort through a real ACP connection", () => {
         ]);
     });
     it("effort follows the options of the model session/set_model switched to", async (t) => {
-        // startSession は cccc 基準で単体テストを書けない配線のため、ここで E2E として残す。
         const after = [modelOption(["grok-fake-nonreasoning", FAST]), effortOption(["xhigh", "high", "medium", "low"])];
         const { state } = await runTurn(t, {
             availableModels: WITH_FAST,

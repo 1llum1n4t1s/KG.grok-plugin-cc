@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-/** Windows helper の再現可能ビルドに使う llvm-mingw の固定値。 */
 export const llvmMingwRelease = "20261215";
 export const llvmMingwLlvmVersion = "23.1.8";
 export const llvmMingwDirectoryName = `llvm-mingw-${llvmMingwRelease}-ucrt-x86_64`;
@@ -21,7 +20,6 @@ function isFile(file) {
         return false;
     }
 }
-/** 目印と主要な実行ファイルが固定版と一致する導入済み llvm-mingw の場所を返す。無ければ undefined。`directory` で確認対象（staging など）を差し替えられる。 */
 export function installedLlvmMingw(root, directory = llvmMingwDirectory(root)) {
     try {
         const marker = JSON.parse(fs.readFileSync(path.join(directory, llvmMingwMarker), "utf8"));
@@ -38,7 +36,6 @@ export function installedLlvmMingw(root, directory = llvmMingwDirectory(root)) {
     return directory;
 }
 export const crtStaticFlags = ["-C", "target-feature=+crt-static"];
-/** gnullvm の linker と、host ユニットが動的参照する libunwind.dll を解決する PATH を足した環境を返す。 */
 export function gnullvmCargoEnvironment(base, llvm, hostArch = "x86_64") {
     const env = { ...base };
     const bin = path.join(llvm, "bin");

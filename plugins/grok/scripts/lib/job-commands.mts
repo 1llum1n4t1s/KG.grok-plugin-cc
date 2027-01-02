@@ -1,10 +1,9 @@
-// status・result・cancel・task-resume-candidate の処理。引数の解釈は companion が行う。
 import { setTimeout as delay } from "node:timers/promises";
 
 import { t } from "./i18n.mjs";
 import { describeJob, renderCancel, renderJobStatus, renderStatus, renderStoredResult } from "./job-render.mjs";
 import { currentHostSession, currentSessionJobs, findJob, findResumableTask, listCurrentJobs, selectCancelableJob, selectFinishedJob, stopJob } from "./jobs.mjs";
-import { isActive, isReviewGateEnabled, listJobs, openAllStores, openStore, readResult, removeJob } from "./state.mjs";
+import { isActive, listJobs, openAllStores, openStore, readResult, readReviewGate, removeJob } from "./state.mjs";
 import { resolveWorkspaceRoot } from "./workspace.mjs";
 
 const DEFAULT_WAIT_MS = 240000;
@@ -20,13 +19,13 @@ export interface CommandOutput {
 export async function statusCommand(cwd: string, reference: string, options: { wait?: boolean; timeoutMs?: number; all?: boolean }): Promise<CommandOutput> {
   const workspaceRoot = resolveWorkspaceRoot(cwd);
   const store = openStore(workspaceRoot);
-  const reviewGateEnabled = isReviewGateEnabled(store);
+  const { enabled: reviewGateEnabled, detail: reviewGateError } = readReviewGate(store);
   if (!reference) {
     if (options.wait) throw new Error(t("err.job_wait_needs_id"));
     const all = listCurrentJobs(store);
     const jobs = (options.all ? all : currentSessionJobs(all)).map((job) => describeJob(store, job));
     const finished = jobs.filter((job) => !isActive(job));
-    const report = { workspaceRoot, reviewGateEnabled, running: jobs.filter(isActive), latestFinished: finished[0] ?? null, recent: options.all ? finished.slice(1) : finished.slice(1, MAX_RECENT) };
+    const report = { workspaceRoot, reviewGateEnabled, ...(reviewGateError ? { reviewGateError } : {}), running: jobs.filter(isActive), latestFinished: finished[0] ?? null, recent: options.all ? finished.slice(1) : finished.slice(1, MAX_RECENT) };
     return { payload: report, rendered: renderStatus(report) };
   }
   const timeoutMs = options.timeoutMs ?? DEFAULT_WAIT_MS;
@@ -72,12 +71,10 @@ export function resumeCandidateCommand(cwd: string): CommandOutput {
   };
 }
 
-/** 終わったセッションのジョブを、別のワークスペースで始めたものも含めて止め、記録を消す。止められなかったものは、後から見つけられるように残す。 */
 export async function endSession(session: string): Promise<void> {
   const jobs = openAllStores().flatMap((store) => listJobs(store).filter((job) => job.hostSessionId === session).map((job) => ({ store, job })));
   await Promise.allSettled(jobs.map(async ({ store, job }) => {
     if (isActive(job)) await stopJob(store, job);
-    // Grok が残っているかもしれないセッションを、別の記録から再開させない。
     if (!listCurrentJobs(store).find((current) => current.id === job.id)?.stopUnconfirmed) removeJob(store, job.id);
   }));
 }

@@ -85,7 +85,6 @@ GrokAcpClient.connectForeground = async (...args) => {
         fs.writeFileSync(failurePreload, failureInjection);
         const failureEnv = { ...env,
             TEST_RPC_DATA: JSON.stringify({ message: "API error (status 402 Payment Required): Grok Build usage balance exhausted", http_status: 402 }),
-            // 利用枠不足の案内は表示言語で出る。ここでは日本語の辞書を確認する。
             GROK_PLUGIN_LANGUAGE: "ja" };
         const failureArgs = ["--no-env-file", "--preload", failurePreload, cli];
         const invokeFailure = (args, envOverride = failureEnv) => spawnSync(process.execPath, [...failureArgs, ...args], { cwd: workspace, env: envOverride, encoding: "utf8", timeout: 15000 });
@@ -102,13 +101,11 @@ GrokAcpClient.connectForeground = async (...args) => {
         for (const data of [{ message: "payment required", http_status: 402 }, { message: "usage balance exhausted", http_status: 429 }]) {
             const response = invokeFailure(["task", "inspect"], { ...failureEnv, TEST_RPC_DATA: JSON.stringify(data) });
             assert.equal(response.status, 1);
-            // 辞書の文言と同じ表記で照合し、誤表示が無いことを実際に確かめる。
             assert.match(response.stderr, /RPC エラーコード/);
             assert.doesNotMatch(response.stderr, /Grok の利用枠が不足しています/);
         }
     }
     finally {
-        // 削除ガードと保持フラグ（GROK_TEST_DEFER_CLEANUP）を通すため helpers 経由で清掃する。
         removeTempFixture(workspace, { recursive: true, force: true });
         removeTempFixture(fake.binDir, { recursive: true, force: true });
     }

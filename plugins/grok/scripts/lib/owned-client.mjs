@@ -1,8 +1,3 @@
-/**
- * 開いたクライアントで処理を実行し、必ず閉じる。
- * 所有 agent の停止が確認できなかったことを、戻り値・例外のどちらにも残す。
- * grok.mts の withGrok から切り出した（挙動は変えていない）。
- */
 import { t } from "./i18n.mjs";
 export async function runAndClose(client, handler) {
     let result, failure, failed = false;

@@ -1,13 +1,9 @@
-// BCP 47 言語タグの検証と正規化。review / adversarial-review / audit の
-// --language を agent 起動前に検証するため companion から呼ぶ。
-// 単体テストから直接検査できるよう、companion から純粋に移したもの（実装は不変）。
 import { t } from "./i18n.mjs";
 export function normalizeLanguageTag(language) {
     const invalid = () => new Error(t("err.language_invalid", { language }));
     if (/[^A-Za-z0-9-]/.test(String(language)))
         throw invalid();
     const tag = String(language).toLowerCase();
-    // RFC 5646 の祖父タグと、Intl が扱わない extlang・private-use を許容する。
     const grandfathered = new Set([
         "en-gb-oed", "i-ami", "i-bnn", "i-default", "i-enochian", "i-hak", "i-klingon",
         "i-lux", "i-mingo", "i-navajo", "i-pwn", "i-tao", "i-tay", "i-tsu",

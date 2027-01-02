@@ -5,14 +5,12 @@ import path from 'node:path';
 import test from 'node:test';
 import { removeTempFixture } from './helpers.mjs';
 
-// 公開cleanup経路を仮想FSで検証し、ホスト上の削除は一切実行しない。
 function fixture(t: import('node:test').TestContext, options: { rootError?: string; unknown?: string; missing?: string; link?: string; rootAlias?: boolean; ancestorAlias?: boolean; nestedLink?: boolean } = {}) {
   const previousCleanup = process.env.GROK_TEST_DEFER_CLEANUP;
   t.after(() => {
     if (previousCleanup === undefined) delete process.env.GROK_TEST_DEFER_CLEANUP;
     else process.env.GROK_TEST_DEFER_CLEANUP = previousCleanup;
   });
-  // この fixture は仮想 FS のみを使い、保持指定中も清掃境界を検証する。
   delete process.env.GROK_TEST_DEFER_CLEANUP;
   const aliasParent = path.resolve('virtual-temp-alias');
   const root = path.join(aliasParent, 'tmp');
@@ -35,7 +33,6 @@ function fixture(t: import('node:test').TestContext, options: { rootError?: stri
     return canonical;
   });
   t.mock.method(fs, 'lstatSync', (value) => {
-    // rootのaliasが後で変更されても検査と削除が同じ実体を使うことを確認する。
     if (path.relative(canonical, value) && !path.relative(canonical, value).startsWith('..')) {
       value = path.join(root, path.relative(canonical, value));
     }

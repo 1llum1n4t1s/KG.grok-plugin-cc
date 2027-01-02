@@ -8,8 +8,6 @@ import { classifyShellCommand } from "../plugins/grok/scripts/lib/grok.mjs";
 import { installFakeGrok } from "./fake-grok-fixture.mjs";
 import { removeTempFixture } from "./helpers.mjs";
 
-// 失敗条件: 外部リンク経由のread/write、未作成の親、隣接rootの接頭辞。
-// 保全条件: 内部リンク、リンクのcwd、通常の新規write、欠損readの既存エラー。
 test("ACP file requests stay inside the real session workspace", async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "acp-workspace-e2e-"));
   const workspace = path.join(root, "workspace");
@@ -82,8 +80,6 @@ test("ACP file requests stay inside the real session workspace", async (t) => {
   }
 });
 
-// cwd が実体で、対象がそれを指すシンボリックリンク経由のとき、字句比較は `..` になる。
-// Test-Path と同じ実体判定で領域内の読取りを許可し、領域外は拒否する。
 test("ACP reads a workspace file addressed through a symlink alias", async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "acp-alias-read-"));
   const real = path.join(root, "real");
@@ -134,7 +130,6 @@ test("ACP reads a workspace file addressed through a symlink alias", async (t) =
   }
 });
 
-// 失敗条件: ACP処理中のstate更新と親のreadStateが重なり、不完全JSONを読む。
 test("fake ACP state remains readable while the agent publishes updates", async (t) => {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "acp-state-e2e-"));
   const fake = installFakeGrok({ holdPrompt: true });

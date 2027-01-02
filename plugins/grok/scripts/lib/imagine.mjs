@@ -1,22 +1,12 @@
-/**
- * Grok Imagine（画像生成）の判定と、セッションディレクトリからワークスペースへのコピー。
- *
- * 画像そのものは Grok Build の image_gen / image_edit がセッション配下へ書く。
- * companion はリポジトリの編集を許可せず、そのファイルだけを出力先へ複製する。
- */
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { containWorkspacePath } from "./acp.mjs";
 import { t } from "./i18n.mjs";
-/** API 課金の案内に出す画像モデル。docs.x.ai の従量単価の起点。 */
 export const IMAGINE_API_IMAGE_MODEL = "grok-imagine-image-2.0";
-/** grok-imagine-image-2.0 の公開リスト価格（1K・low）。解像度と品質で上がる。 */
 export const IMAGINE_API_IMAGE_PRICE = "$0.04/img";
-/** xAI の画像 API が受け付ける aspect ratio。--aspect はこれ以外を起動前に拒否する。 */
 export const IMAGINE_ASPECT_RATIOS = ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "2:1", "1:2", "19.5:9", "9:19.5", "20:9", "9:20", "auto"];
-/** セッション画像としてコピーする上限。これを超える報告は生成画像として扱わない。 */
 const MAX_IMAGE_BYTES = 64 * 1024 * 1024;
 const IMAGE_EXT = /\.(?:png|jpe?g|webp|gif)$/i;
 const PROSE_IMAGE_PATH = /(?:\\\\[?]\\|[A-Za-z]:\\|\/)[^\r\n"<>|]+?\.(?:png|jpe?g|webp|gif)(?!\w)/gi;
@@ -30,7 +20,6 @@ export const IMAGE_MEDIA = {
     copyFailed: (detail) => t("imagine.copy_failed", { detail }),
     isContent: (bytes) => isReferenceImage(bytes) || /^GIF8[79]a/.test(bytes.toString("latin1", 0, 6))
 };
-/** Windows の拡張長プレフィックス `\\?\` を、実ファイルを開くパスから外す。 */
 export function cleanExtendedPath(value) {
     return value.startsWith("\\\\?\\") ? value.slice(4) : value;
 }
@@ -40,11 +29,6 @@ function rawVariant(raw) {
     const variant = raw.variant;
     return typeof variant === "string" ? variant : "";
 }
-/**
- * 画像生成・編集のツール要求か。許可は image_gen / image_edit と
- * variant ImageGen / ImageEdit だけ。表示名が imagine: で始まるだけでは許可しない。
- * 動画ツールは先に拒否する。完了通知は title が空になるため、呼び出し側は toolCallId を覚えておく。
- */
 export function isImageGenerationTool(tool) {
     const title = typeof tool?.title === "string" ? tool.title.trim() : "";
     const variant = rawVariant(tool?.rawInput);
@@ -56,15 +40,10 @@ export function isImageGenerationTool(tool) {
         return true;
     return false;
 }
-/**
- * 画像権限が無いアカウントの失敗文。SuperGrok と画像ツールの両方に触れる文だけを対象にする。
- * 利用枠切れ（HTTP 402）とは別で、課金エラーをこの理由にまとめない。
- */
 export function isMissingImageEntitlement(text) {
     return /(?:image tools|image generation|\/imagine)\b[\s\S]{0,180}\bsuper\s*grok\b/i.test(text)
         || /\bsuper\s*grok\b[\s\S]{0,180}\b(?:image tools|image generation|\/imagine)\b/i.test(text);
 }
-/** 失敗したツール結果の本文。成功した応答や最終メッセージは資格不足の判定に使わない。 */
 export function failedToolText(update) {
     if (!update || typeof update !== "object")
         return "";
@@ -117,10 +96,6 @@ function jsonImagePaths(value) {
     visit(value);
     return found;
 }
-/**
- * ツール結果の text から画像パスを取り出す。
- * Linux/macOS は JSON の path、Windows は `Image generated and saved to ...jpg.` の地の文。
- */
 export function extractGeneratedImagePaths(update) {
     const texts = [];
     if (update && typeof update === "object") {
@@ -140,7 +115,6 @@ export function extractGeneratedImagePaths(update) {
                 }
             }
             catch {
-                // JSON でなければ地の文としてパスを探す。
             }
         }
         for (const match of trimmed.matchAll(PROSE_IMAGE_PATH))
@@ -148,16 +122,10 @@ export function extractGeneratedImagePaths(update) {
     }
     return paths;
 }
-/** Grok が画像を書くセッションディレクトリ。HOME / USERPROFILE は呼び出し環境を使う。 */
 export function grokSessionsRoot(env) {
     const home = env.USERPROFILE || env.HOME || os.homedir();
     return path.resolve(home, ".grok", "sessions");
 }
-/**
- * 報告されたパスが、今回の ACP セッションの images ディレクトリにある通常ファイルか。
- * セッション ID の直下の images だけを対象にする。過去セッションやシンボリックリンクはコピーしない。
- * 公開されている配置は ~/.grok/sessions/<cwd>/<sessionId>/images/<file> である。
- */
 export function isGrokSessionImage(filePath, env, sessionId, media = IMAGE_MEDIA) {
     if (!sessionId)
         return false;
@@ -176,8 +144,8 @@ export function isGrokSessionImage(filePath, env, sessionId, media = IMAGE_MEDIA
     let realFile;
     let realRoot;
     try {
-        realFile = fs.realpathSync(cleaned);
-        realRoot = fs.realpathSync(grokSessionsRoot(env));
+        realFile = fs.realpathSync.native(cleaned);
+        realRoot = fs.realpathSync.native(grokSessionsRoot(env));
     }
     catch {
         return false;
@@ -189,14 +157,9 @@ export function isGrokSessionImage(filePath, env, sessionId, media = IMAGE_MEDIA
     const sid = parts.indexOf(sessionId);
     return sid >= 0 && parts[sid + 1] === media.folder && parts.length > sid + 2;
 }
-/**
- * 今回のセッションの出力フォルダーにあるファイルを番号順に返す。過去セッションは見ない。
- * ~/.grok/sessions/<cwd>/<sessionId>/<folder>/<file>
- */
 export function findSessionFiles(env, sessionId, media) {
     const accepted = [];
     const rejected = [];
-    // セッション ID はディレクトリ名 1 つとしてだけ扱う。
     if (!sessionId || sessionId === "." || sessionId === ".." || /[\\/]/.test(sessionId))
         return { accepted, rejected };
     const list = (directory) => {
@@ -221,7 +184,6 @@ export function findSessionFiles(env, sessionId, media) {
     }
     return { accepted, rejected };
 }
-/** 今回のセッション画像と、コピーを拒否する報告を分ける。同じパスは一度だけ扱う。 */
 export function partitionSessionImages(reported, env, sessionId) {
     const accepted = [];
     const rejected = [];
@@ -238,7 +200,6 @@ export function partitionSessionImages(reported, env, sessionId) {
     }
     return { accepted, rejected };
 }
-/** --aspect が公開リストに無ければ、Grok を起動せずに失敗させる。 */
 export function assertImagineAspect(ratio) {
     if (!IMAGINE_ASPECT_RATIOS.includes(ratio)) {
         throw new Error(t("imagine.bad_aspect", { ratio, ratios: IMAGINE_ASPECT_RATIOS.join(", ") }));
@@ -255,16 +216,11 @@ function readHeader(file) {
     }
     return header;
 }
-/** 参照画像として渡せる形式。拡張子ではなく先頭のバイトで判定する。 */
 function isReferenceImage(header) {
     const hex = header.toString("hex", 0, 8);
     return hex.startsWith("89504e470d0a1a0a") || hex.startsWith("ffd8ff")
         || (header.toString("latin1", 0, 4) === "RIFF" && header.toString("latin1", 8, 12) === "WEBP");
 }
-/**
- * --image の値（cwd 基準）を絶対パスにする。image_edit は絶対パスを直接読むので、ワークスペースの外でもコピーしない。
- * 読めない・画像でない指定は、利用枠を使う前に止める。
- */
 export function resolveReferenceImages(cwd, values) {
     return values.map((value) => {
         const file = path.resolve(cwd, value);
@@ -280,7 +236,6 @@ export function resolveReferenceImages(cwd, values) {
         return file;
     });
 }
-/** 参照画像の指示。パスは改行や引用符を含んでも崩れないよう JSON の文字列で書く。 */
 export function referenceInstruction(images) {
     if (!images.length)
         return "Use `image_gen` (variant ImageGen) for a new image. Use `image_edit` (variant ImageEdit) only when the user supplied an existing image to change.";
@@ -292,17 +247,8 @@ function checkedImageModel(option, value) {
         throw new Error(t("imagine.bad_image_model", { option, value }));
     return value;
 }
-/** imagine の既定の画像モデル（公式の画像用途の推奨で、編集にも対応する最高品質）。生成・編集とも同じ ID を既定にする。 */
 export const DEFAULT_IMAGE_MODEL = "grok-imagine-image-2.0";
-/** この値を指定すると、プラグインは画像モデルを上書きせず Grok / xAI 側の既定に任せる。 */
 export const IMAGE_MODEL_AUTO = "auto";
-/**
- * 画像モデルの要求値を決める。優先順は CLI 引数、GROK_PLUGIN_IMAGE_MODEL / GROK_PLUGIN_IMAGE_EDIT_MODEL、
- * 利用者自身の GROK_IMAGE_GEN_MODEL_OVERRIDE / GROK_IMAGE_EDIT_MODEL_OVERRIDE、DEFAULT_IMAGE_MODEL。
- * 明示指定の生成用 ID を編集用へ流用しない。`auto`（大文字小文字不問）は「プラグインとしては上書きしない」で、
- * 利用者自身の GROK_IMAGE_*_MODEL_OVERRIDE があればそれを素通しし、無ければ null（Grok の既定）にする。
- * ID は文字種だけ検証し、存在確認はしない（無効な ID は Grok 側が失敗させる）。
- */
 export function resolveImageModels(options, env) {
     const pick = (flag, pluginVar, grokVar) => {
         const own = env[grokVar]?.trim() || null;
@@ -317,7 +263,6 @@ export function resolveImageModels(options, env) {
         edit: pick("image-edit-model", "GROK_PLUGIN_IMAGE_EDIT_MODEL", "GROK_IMAGE_EDIT_MODEL_OVERRIDE")
     };
 }
-/** process.env を書き換えず、要求された画像モデルを Grok 用の環境変数へ載せたコピーを返す。 */
 export function withImageModelEnv(env, models) {
     const next = { ...env };
     if (models.gen)
@@ -326,9 +271,6 @@ export function withImageModelEnv(env, models) {
         next.GROK_IMAGE_EDIT_MODEL_OVERRIDE = models.edit;
     return next;
 }
-/**
- * ワークスペース内の出力ディレクトリの実体を返す。リンク経由も含め、Git の管理領域（フックなど）へは保存させない。
- */
 function containOutputDirectory(cwd, target) {
     let directory;
     let root;
@@ -341,9 +283,7 @@ function containOutputDirectory(cwd, target) {
     }
     if (!directory || !root)
         throw new Error(t("imagine.output_escapes", { path: target }));
-    // Windows は名前の末尾の点と空白、`:` 以降のストリーム名を無視して同じフォルダーを開く。
     const isGitName = (part) => /^\.git[. ]*(?::.*)?$/i.test(part);
-    // cwd 自体が .git の中にある場合も拒否する。.git の下に置かれた worktree は、自身の .git を持つ最上位から下だけを調べる。
     let base = root;
     while (!fs.existsSync(path.join(base, ".git")) && !isGitName(path.basename(base)) && path.dirname(base) !== base)
         base = path.dirname(base);
@@ -351,7 +291,6 @@ function containOutputDirectory(cwd, target) {
         throw new Error(t("imagine.output_git", { path: directory }));
     return directory;
 }
-/** 実際に作れるかを試し、すぐ消す。Windows の accessSync は ACL の拒否を見ない。ファイルとフォルダーでは要る権限が違う。 */
 function assertCanCreate(directory, kind) {
     const prefix = path.join(directory, ".grok-output-");
     let probe;
@@ -361,23 +300,17 @@ function assertCanCreate(directory, kind) {
         probe = `${prefix}${randomUUID()}`;
         fs.closeSync(fs.openSync(probe, "wx"));
     }
-    // 作成だけを許す共有フォルダーでは消せずに残るが、画像は保存できるので失敗にしない。
     try {
         if (kind === "directory")
             fs.rmdirSync(probe);
         else
             fs.unlinkSync(probe);
     }
-    catch { /* 上記のとおり */ }
+    catch { }
 }
-/** Windows で作れない名前、または作れても開けない名前。 */
 function isUnusableName(name) {
     return process.platform === "win32" && /[<>:"|?*]|[. ]$|^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(name);
 }
-/**
- * 出力先をワークスペース内のディレクトリと、指定されたファイル名に分ける。
- * 画像拡張子が付いていなければディレクトリ、付いていればそのファイル名で保存する。
- */
 export function resolveImagineOutput(cwd, requested, media = IMAGE_MEDIA) {
     const spec = requested?.trim() ? requested.trim() : media.defaultDirectory;
     const asFile = media.extension.test(spec) && !spec.endsWith("/") && !spec.endsWith("\\");
@@ -387,7 +320,6 @@ export function resolveImagineOutput(cwd, requested, media = IMAGE_MEDIA) {
         throw new Error(t("imagine.output_escapes", { path: spec }));
     return { directory, fileName };
 }
-/** 存在する通常ファイルとシンボリックリンクを占有とみなす。切れたリンクは existsSync では見えない。 */
 function pathOccupancy(target) {
     try {
         return fs.lstatSync(target).isSymbolicLink() ? "symlink" : "present";
@@ -406,11 +338,6 @@ function uniquePath(directory, fileName) {
         candidate = path.join(directory, `${stem}-${suffix}${ext}`);
     return candidate;
 }
-/**
- * 出力先のディレクトリや明示したファイル名が使えないと生成後の保存は必ず失敗するため、利用枠を使う前に止める。
- * 失敗した実行で空のフォルダーを残さないよう、ここでは作らず、存在する最も近い祖先を調べる。
- * 生成中に変わる場合があるので、保存時の検査は別に残す。
- */
 export function assertImagineOutputAvailable(destination) {
     const names = destination.fileName ? [destination.fileName] : [];
     try {
@@ -439,10 +366,6 @@ export function assertImagineOutputAvailable(destination) {
     if (occupancy === "present")
         throw new Error(t("imagine.output_exists", { path: target }));
 }
-/**
- * 出力先がシンボリックリンクなら、リンク先へ書き込まずに拒否する。
- * 元を先に読み、出力は読込みに成功してから作る。書込みに失敗したときは自分が作った出力を残さない。
- */
 function writeNewFile(source, target, media) {
     const occupancy = pathOccupancy(target);
     if (occupancy === "symlink")
@@ -464,12 +387,13 @@ function writeNewFile(source, target, media) {
         fd = fs.openSync(target, flags);
     }
     catch (error) {
+        if (error?.code === "EEXIST" && pathOccupancy(target) !== "symlink")
+            return "taken";
         if (error?.code === "ELOOP" || error?.code === "EEXIST")
             throw new Error(t("imagine.output_escapes", { path: target }), { cause: error });
         throw new Error(media.copyFailed(error?.message ?? String(error)), { cause: error });
     }
     try {
-        // writeSync は一部だけ書いて正常に戻ることがあり、欠けた画像を成功にしないため繰り返す。
         for (let offset = 0; offset < bytes.length;) {
             const written = fs.writeSync(fd, bytes, offset);
             if (written <= 0)
@@ -481,21 +405,17 @@ function writeNewFile(source, target, media) {
         try {
             fs.closeSync(fd);
         }
-        catch { /* 閉じ直しの失敗より元の書込みエラーを優先する。 */ }
+        catch { }
         try {
             fs.unlinkSync(target);
         }
-        catch { /* 自分が作った不完全な出力の片付けに失敗しても元のエラーを返す。 */ }
+        catch { }
         throw new Error(media.copyFailed(error?.message ?? String(error)), { cause: error });
     }
     fs.closeSync(fd);
+    return "written";
 }
-/**
- * 受け入れたセッション画像をワークスペースの出力先へ複製する。
- * 明示したファイル名が既にある場合は上書きしない。ディレクトリ指定の衝突は連番にする。
- * 1 枚も保存していない間の失敗は例外にする。1 枚以上保存した後の失敗はそこで打ち切り、
- * 保存済みを返して失敗の理由を failure に載せる（有効な画像が 1 枚でもあれば成功扱い）。
- */
+const NAME_ATTEMPTS = 20;
 export function copySessionImages(accepted, destination, cwd, media = IMAGE_MEDIA) {
     const directory = containOutputDirectory(cwd, destination.directory);
     try {
@@ -504,7 +424,6 @@ export function copySessionImages(accepted, destination, cwd, media = IMAGE_MEDI
     catch (error) {
         throw new Error(t("imagine.output_unusable", { path: directory }), { cause: error });
     }
-    // 作成後も確かめる。native realpath の \\?\ をここで直接比べない。
     containOutputDirectory(cwd, directory);
     const listed = fs.lstatSync(directory);
     if (!listed.isDirectory() || listed.isSymbolicLink())
@@ -515,7 +434,7 @@ export function copySessionImages(accepted, destination, cwd, media = IMAGE_MEDI
             const source = fs.realpathSync(accepted[index]);
             const base = destination.fileName ?? path.basename(source);
             const explicit = Boolean(destination.fileName) && index === 0;
-            const target = explicit ? path.join(directory, destination.fileName) : uniquePath(directory, base);
+            let target = explicit ? path.join(directory, destination.fileName) : uniquePath(directory, base);
             if (explicit && path.extname(destination.fileName).toLowerCase() !== path.extname(source).toLowerCase()) {
                 throw new Error(t("imagine.extension_mismatch", { source: path.extname(source) || "(none)", output: path.extname(destination.fileName) || "(none)", path: source }));
             }
@@ -524,7 +443,11 @@ export function copySessionImages(accepted, destination, cwd, media = IMAGE_MEDI
             const size = fs.statSync(source).size;
             if (size <= 0 || size > media.maxBytes)
                 throw new Error(media.copyFailed(`${source} (${size} bytes)`));
-            writeNewFile(source, target, media);
+            for (let attempt = 1; writeNewFile(source, target, media) === "taken"; attempt += 1) {
+                if (explicit || attempt >= NAME_ATTEMPTS)
+                    throw new Error(t("imagine.output_exists", { path: target }));
+                target = uniquePath(directory, base);
+            }
             saved.push({ source, saved: target });
         }
         catch (error) {
@@ -535,10 +458,6 @@ export function copySessionImages(accepted, destination, cwd, media = IMAGE_MEDI
     }
     return { saved, failure: null };
 }
-/**
- * XAI_API_KEY があるときは API 従量課金として明示の同意が要る。
- * 無いときはブラウザログイン（サブスクリプション）の共有週間枠として進める。
- */
 export function imagineBilling(env, allowApiBilling) {
     const values = { model: IMAGINE_API_IMAGE_MODEL, price: IMAGINE_API_IMAGE_PRICE };
     return mediaBilling(env, allowApiBilling, {
